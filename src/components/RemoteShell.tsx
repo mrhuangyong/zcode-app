@@ -213,7 +213,20 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
             {deviceName}
           </Text>
         </View>
-        <View style={styles.headerSpacer} />
+        <Pressable
+          testID="refresh-button"
+          accessibilityRole="button"
+          accessibilityLabel="刷新页面"
+          hitSlop={8}
+          // 强制刷新：先清资源缓存再重载，避免远控页从旧缓存恢复（错误页重试等路径仍走普通 reload）。
+          onPress={() => {
+            webViewRef.current?.clearCache(true);
+            webViewRef.current?.reload();
+          }}
+          style={({ pressed }) => [styles.refreshButton, pressed && styles.pressedButton]}
+        >
+          <Text style={styles.refreshIcon}>⟳</Text>
+        </Pressable>
       </View>
       {showLoginHint ? (
         <View testID="login-hint-banner" style={styles.loginHint}>
@@ -319,7 +332,17 @@ const styles = StyleSheet.create({
   },
   exitIcon: { color: '#9DB8FF', fontSize: 17, lineHeight: 20, marginTop: -1 },
   exitText: { color: '#9DB8FF', fontSize: 13, fontWeight: '700' },
-  headerSpacer: { paddingHorizontal: 26 },
+  refreshButton: {
+    alignItems: 'center',
+    backgroundColor: colors.panelDeep,
+    borderColor: colors.hairline,
+    borderRadius: 999,
+    borderWidth: 1,
+    height: 36,
+    justifyContent: 'center',
+    width: 36,
+  },
+  refreshIcon: { color: '#9DB8FF', fontSize: 16, lineHeight: 18 },
   loginHint: {
     backgroundColor: colors.ultramarineSoft,
     borderBottomColor: colors.hairline,

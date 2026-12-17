@@ -1,16 +1,29 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import React from 'react';
 import { Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import WebView, { type WebViewProps } from 'react-native-webview';
+import type { WebViewProps } from 'react-native-webview';
 import RemoteShell from './RemoteShell';
 import AuthBrowserModal from './AuthBrowserModal';
 
 jest.mock('expo-keep-awake', () => ({ useKeepAwake: jest.fn() }));
 
-jest.mock('react-native-webview', () => ({
-  __esModule: true,
-  default: jest.fn(() => null),
-}));
+const mockReload = jest.fn();
+const mockClearCache = jest.fn();
+const mockWebViewImpl: jest.Mock = jest.fn(() => null);
+
+jest.mock('react-native-webview', () => {
+  const React = jest.requireActual('react');
+  return {
+    __esModule: true,
+    // forwardRef 让 mock 能接收 ref 并暴露 reload，供顶栏刷新按钮等 imperative 调用断言。
+    default: React.forwardRef(function WebViewMock(props: WebViewProps, ref: React.Ref<unknown>) {
+      mockWebViewImpl(props);
+      React.useImperativeHandle(ref, () => ({ reload: mockReload, clearCache: mockClearCache }));
+      return null;
+    }),
+  };
+});
 
 jest.mock('./AuthBrowserModal', () => ({
   __esModule: true,
@@ -23,7 +36,7 @@ jest.mock('react-native-safe-area-context', () => {
     SafeAreaView: jest.fn(({ children }) => <>{children}</>),
   };
 });
-const webViewMock = WebView as unknown as jest.Mock;
+const webViewMock = mockWebViewImpl;
 const safeAreaViewMock = SafeAreaView as unknown as jest.Mock;
 const authBrowserMock = AuthBrowserModal as unknown as jest.Mock;
 
@@ -44,6 +57,8 @@ function renderShell(overrides: Partial<Parameters<typeof RemoteShell>[0]> = {})
 beforeEach(() => {
   webViewMock.mockClear();
   authBrowserMock.mockClear();
+  mockReload.mockClear();
+  mockClearCache.mockClear();
 });
 
 describe('RemoteShell', () => {
@@ -83,6 +98,25 @@ describe('RemoteShell', () => {
     await renderShell({ deviceName: 'Studio Mac' });
 
     expect(screen.getByText('Studio Mac')).toBeTruthy();
+  });
+
+  it('renders a header refresh button for reloading the remote page', async () => {
+    await renderShell();
+
+    expect(screen.getByTestId('refresh-button')).toBeTruthy();
+    expect(screen.getByLabelText('刷新页面')).toBeTruthy();
+  });
+
+  it('reloads the WebView bypassing cache when the header refresh button is pressed', async () => {
+    await renderShell();
+
+    expect(mockClearCache).not.toHaveBeenCalled();
+    expect(mockReload).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByTestId('refresh-button'));
+
+    expect(mockClearCache).toHaveBeenCalledWith(true);
+    expect(mockReload).toHaveBeenCalledTimes(1);
   });
 
   it('uses the navigation policy for WebView and external links', async () => {

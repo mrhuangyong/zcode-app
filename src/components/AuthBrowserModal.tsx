@@ -11,7 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import WebView, { type WebViewNavigation } from 'react-native-webview';
 import { AUTH_ROOTS, resolveIntentTargetUrl, resolveNavigationTarget } from '../lib/navigation';
-import { colors } from '../lib/theme';
+import { useTheme, type Theme } from '../lib/theme';
 
 type AuthBrowserModalProps = {
   visible: boolean;
@@ -57,6 +57,8 @@ export default function AuthBrowserModal({
   homeOrigin,
   onClose,
 }: AuthBrowserModalProps) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const webViewRef = useRef<React.ComponentRef<typeof WebView>>(null);
   // RemoteShell 以 key={authUrl} 挂载本组件：每次新的授权 URL 都是一次全新挂载，
   // 状态天然从 props 初始化，无需在 effect 里同步。
@@ -202,7 +204,7 @@ export default function AuthBrowserModal({
           startInLoadingState
           renderLoading={() => (
             <View style={styles.loading}>
-              <ActivityIndicator color={colors.ultramarine} size="large" />
+              <ActivityIndicator color={theme.colors.ultramarine} size="large" />
             </View>
           )}
           onShouldStartLoadWithRequest={shouldStartLoad}
@@ -225,7 +227,8 @@ export default function AuthBrowserModal({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = ({ colors }: Theme) =>
+  StyleSheet.create({
   container: { backgroundColor: colors.void, flex: 1 },
   header: {
     alignItems: 'center',
@@ -260,4 +263,5 @@ const styles = StyleSheet.create({
   webView: { backgroundColor: colors.void, flex: 1 },
   loading: { alignItems: 'center', backgroundColor: colors.void, flex: 1, justifyContent: 'center' },
   pressed: { opacity: colors.pressed },
-});
+  });
+

@@ -14,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import WebView, { type WebViewNavigation } from 'react-native-webview';
 import { resolveIntentTargetUrl, resolveNavigationTarget } from '../lib/navigation';
 import { isHomeOrigin } from '../lib/remote-url';
-import { colors, type } from '../lib/theme';
+import { useTheme, type Theme } from '../lib/theme';
 import AuthBrowserModal from './AuthBrowserModal';
 import ErrorScreen from './ErrorScreen';
 
@@ -86,6 +86,8 @@ type RemoteShellProps = {
 export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShellProps) {
   useKeepAwake();
   const webViewRef = useRef<React.ComponentRef<typeof WebView>>(null);
+  const { theme, mode, setMode } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const [sourceUri, setSourceUri] = useState(remoteUrl);
   const [canGoBack, setCanGoBack] = useState(false);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
@@ -213,20 +215,32 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
             {deviceName}
           </Text>
         </View>
-        <Pressable
-          testID="refresh-button"
-          accessibilityRole="button"
-          accessibilityLabel="刷新页面"
-          hitSlop={8}
-          // 强制刷新：先清资源缓存再重载，避免远控页从旧缓存恢复（错误页重试等路径仍走普通 reload）。
-          onPress={() => {
-            webViewRef.current?.clearCache(true);
-            webViewRef.current?.reload();
-          }}
-          style={({ pressed }) => [styles.refreshButton, pressed && styles.pressedButton]}
-        >
-          <Text style={styles.refreshIcon}>⟳</Text>
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            testID="theme-toggle"
+            accessibilityRole="button"
+            accessibilityLabel={mode === 'light' ? '切换黑暗主题' : '切换明亮主题'}
+            hitSlop={8}
+            onPress={() => setMode(mode === 'light' ? 'dark' : 'light')}
+            style={({ pressed }) => [styles.themeButton, pressed && styles.pressedButton]}
+          >
+            <Text style={styles.themeIcon}>{mode === 'light' ? '☾' : '☀'}</Text>
+          </Pressable>
+          <Pressable
+            testID="refresh-button"
+            accessibilityRole="button"
+            accessibilityLabel="刷新页面"
+            hitSlop={8}
+            // 强制刷新：先清资源缓存再重载，避免远控页从旧缓存恢复（错误页重试等路径仍走普通 reload）。
+            onPress={() => {
+              webViewRef.current?.clearCache(true);
+              webViewRef.current?.reload();
+            }}
+            style={({ pressed }) => [styles.refreshButton, pressed && styles.pressedButton]}
+          >
+            <Text style={styles.refreshIcon}>⟳</Text>
+          </Pressable>
+        </View>
       </View>
       {showLoginHint ? (
         <View testID="login-hint-banner" style={styles.loginHint}>
@@ -252,7 +266,7 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
         startInLoadingState
         renderLoading={() => (
           <View style={styles.loading}>
-            <ActivityIndicator color={colors.ultramarine} size="large" />
+            <ActivityIndicator color={theme.colors.ultramarine} size="large" />
           </View>
         )}
         renderError={(code) => (
@@ -305,7 +319,8 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = ({ colors, type }: Theme) =>
+  StyleSheet.create({
   container: { backgroundColor: colors.void, flex: 1 },
   shellHeader: {
     alignItems: 'center',
@@ -330,8 +345,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 7,
   },
-  exitIcon: { color: '#9DB8FF', fontSize: 17, lineHeight: 20, marginTop: -1 },
-  exitText: { color: '#9DB8FF', fontSize: 13, fontWeight: '700' },
+  exitIcon: { color: colors.accentMuted, fontSize: 17, lineHeight: 20, marginTop: -1 },
+  exitText: { color: colors.accentMuted, fontSize: 13, fontWeight: '700' },
+  headerActions: { alignItems: 'center', flexDirection: 'row', gap: 8 },
+  themeButton: {
+    alignItems: 'center',
+    backgroundColor: colors.panelDeep,
+    borderColor: colors.hairline,
+    borderRadius: 999,
+    borderWidth: 1,
+    height: 36,
+    justifyContent: 'center',
+    width: 36,
+  },
+  themeIcon: { color: colors.accentMuted, fontSize: 16, lineHeight: 18 },
   refreshButton: {
     alignItems: 'center',
     backgroundColor: colors.panelDeep,
@@ -342,7 +369,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 36,
   },
-  refreshIcon: { color: '#9DB8FF', fontSize: 16, lineHeight: 18 },
+  refreshIcon: { color: colors.accentMuted, fontSize: 16, lineHeight: 18 },
   loginHint: {
     backgroundColor: colors.ultramarineSoft,
     borderBottomColor: colors.hairline,

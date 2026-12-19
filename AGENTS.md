@@ -40,7 +40,7 @@ npm run android:release  # Android release APK
 ## 编码约定
 
 - TypeScript strict；测试文件与源码同目录（`*.test.ts(x)`），纯函数逻辑优先抽到 `src/lib/` 并直接测函数。
-- 组件用函数组件 + hooks，样式用 `StyleSheet.create`；颜色与字体统一取自 `src/lib/theme.ts`（`colors` / `type` / `monoFont`），不要在组件里写散落色值。语义：`ultramarine` 只用于可交互元素，`signal` 只用于链路已建立/已验证状态，`danger` 只用于错误提示；背景 `void #080B12` 与启动图保持一致。
+- 组件用函数组件 + hooks，样式用 `StyleSheet.create`；颜色与字体统一取自 `src/lib/theme.tsx`：组件内经 `useTheme()` 取 `theme`（含 `colors` / `type` / `mode`），样式写 `createStyles(theme)` 工厂 + `useMemo`，**不要**在组件里写散落色值或静态导入 colors。语义：`ultramarine` 只用于可交互元素，`signal` 只用于链路已建立/已验证状态，`danger` 只用于错误提示，`accentMuted` 是顶栏小按钮交互色，`subtle` 是次级表面；暗色模式背景 `void #080B12` 与启动图保持一致（明亮模式 `#F3F5FA`）。例外：扫码页相机取景区（容器/取景框/连接遮罩）恒暗不随主题。偏好持久化走 `src/lib/theme-preferences.ts`（SecureStore `zcode.ui.theme.v1`），未选择时跟随系统。
 - 终端等宽字体（iOS Menlo / 其他 monospace）用于状态读出、眉题与链接预览等"仪器读数"文案；用户引导文案保持中文无衬线。
 - 交互元素提供 `testID` 与 `accessibilityLabel`（现有测试依赖）。
 - Android 返回键优先 `webView.goBack()`，不能回退才退出（`RemoteShell` 中 BackHandler）。

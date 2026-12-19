@@ -1,6 +1,7 @@
+import { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { colors, monoFont, type } from '../lib/theme';
+import { useTheme, monoFont, type Theme } from '../lib/theme';
 
 type ErrorScreenProps = {
   message: string;
@@ -9,6 +10,9 @@ type ErrorScreenProps = {
 };
 
 export default function ErrorScreen({ message, onRetry, onSetup }: ErrorScreenProps) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.container}>
@@ -43,7 +47,8 @@ export default function ErrorScreen({ message, onRetry, onSetup }: ErrorScreenPr
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = ({ colors, type }: Theme) =>
+  StyleSheet.create({
   safeArea: { backgroundColor: colors.void, flex: 1 },
   container: { flex: 1, gap: 12, justifyContent: 'center', padding: 28 },
   eyebrow: {
@@ -65,7 +70,7 @@ const styles = StyleSheet.create({
   primaryButtonText: { color: colors.onAccent, fontSize: 15, fontWeight: '700' },
   secondaryButton: {
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.04)',
+    backgroundColor: colors.subtle,
     borderRadius: 14,
     paddingHorizontal: 22,
     paddingVertical: 13,
@@ -73,4 +78,5 @@ const styles = StyleSheet.create({
   secondaryButtonText: { color: colors.dim, fontSize: 15, fontWeight: '600' },
   hint: { color: colors.faint, fontSize: 12, lineHeight: 18, marginTop: 6 },
   pressedButton: { opacity: colors.pressed },
-});
+  });
+

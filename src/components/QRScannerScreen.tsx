@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -16,7 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { decodeQrFromImage } from '../lib/qr-image';
 import { resolveScannedRemoteConnection } from '../lib/remote-url';
-import { colors, type } from '../lib/theme';
+import { useTheme, type Theme } from '../lib/theme';
 
 type QRScannerScreenProps = {
   visible: boolean;
@@ -29,6 +29,8 @@ export default function QRScannerScreen({
   onClose,
   onConnect,
 }: QRScannerScreenProps) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const [permission, requestPermission] = useCameraPermissions();
   const [error, setError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -114,7 +116,7 @@ export default function QRScannerScreen({
       <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
         <SafeAreaView style={styles.safeArea}>
           <View style={styles.loading}>
-            <ActivityIndicator color={colors.ultramarine} size="large" />
+            <ActivityIndicator color={theme.colors.ultramarine} size="large" />
           </View>
         </SafeAreaView>
       </Modal>
@@ -190,7 +192,7 @@ export default function QRScannerScreen({
           </View>
           {connecting || decoding ? (
             <View style={styles.connectingOverlay}>
-              <ActivityIndicator color={colors.ultramarine} size="large" />
+              <ActivityIndicator color={theme.colors.ultramarine} size="large" />
               <Text style={styles.connectingText}>
                 {connecting ? '正在建立连接…' : '正在识别二维码…'}
               </Text>
@@ -209,7 +211,7 @@ export default function QRScannerScreen({
             style={({ pressed }) => [styles.galleryButton, pressed && styles.pressed]}
           >
             {decoding ? (
-              <ActivityIndicator color="#9DB8FF" size="small" />
+              <ActivityIndicator color={theme.colors.accentMuted} size="small" />
             ) : (
               <Text style={styles.galleryButtonText}>从相册选择二维码</Text>
             )}
@@ -230,7 +232,10 @@ export default function QRScannerScreen({
   );
 }
 
-const styles = StyleSheet.create({
+// 相机取景区（cameraContainer/connectingOverlay/scanFrame 角标）是取景语义，
+// 恒暗不随主题切换；其余界面区域均走主题色。
+const createStyles = ({ colors, type }: Theme) =>
+  StyleSheet.create({
   safeArea: { backgroundColor: colors.void, flex: 1 },
   loading: { alignItems: 'center', flex: 1, justifyContent: 'center' },
   permissionContainer: { alignItems: 'center', flex: 1, gap: 14, justifyContent: 'center', padding: 28 },
@@ -309,7 +314,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     paddingVertical: 11,
   },
-  galleryButtonText: { color: '#9DB8FF', fontSize: 14, fontWeight: '700' },
+  galleryButtonText: { color: colors.accentMuted, fontSize: 14, fontWeight: '700' },
   footer: { minHeight: 72, paddingHorizontal: 20, paddingVertical: 14 },
   footerText: { color: colors.faint, fontSize: 13, lineHeight: 20 },
   error: { color: colors.danger, fontSize: 13, lineHeight: 20 },
@@ -323,11 +328,12 @@ const styles = StyleSheet.create({
   primaryButtonText: { color: colors.onAccent, fontSize: 15, fontWeight: '700' },
   secondaryButton: {
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.04)',
+    backgroundColor: colors.subtle,
     borderRadius: 14,
     paddingHorizontal: 26,
     paddingVertical: 12,
   },
   secondaryButtonText: { color: colors.dim, fontSize: 15, fontWeight: '600' },
   pressed: { opacity: colors.pressed },
-});
+  });
+

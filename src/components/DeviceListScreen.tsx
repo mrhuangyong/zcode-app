@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Linking,
   Modal,
@@ -12,7 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { normalizeRemoteUrl, redactRemoteUrl } from '../lib/remote-url';
 import type { RemoteDevice } from '../lib/secure-remote-store';
-import { colors, monoFont, type } from '../lib/theme';
+import { useTheme, monoFont, type Theme } from '../lib/theme';
 import type { UpdateCheckResult } from '../lib/updater';
 
 type DeviceListScreenProps = {
@@ -45,6 +45,8 @@ export default function DeviceListScreen({
   onDeleteDevice,
   onScanRequest,
 }: DeviceListScreenProps) {
+  const { theme, mode, setMode } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [menuDeviceId, setMenuDeviceId] = useState<string | null>(null);
@@ -95,7 +97,19 @@ export default function DeviceListScreen({
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <Text style={styles.eyebrow}>zcode ▸ paired hosts</Text>
+        <View style={styles.headRow}>
+          <Text style={styles.eyebrow}>zcode ▸ paired hosts</Text>
+          <Pressable
+            testID="theme-toggle"
+            accessibilityRole="button"
+            accessibilityLabel={mode === 'light' ? '切换黑暗主题' : '切换明亮主题'}
+            onPress={() => setMode(mode === 'light' ? 'dark' : 'light')}
+            style={({ pressed }) => [styles.themeButton, pressed && styles.pressed]}
+            hitSlop={8}
+          >
+            <Text style={styles.themeIcon}>{mode === 'light' ? '☾' : '☀'}</Text>
+          </Pressable>
+        </View>
         <Text style={styles.title}>我的设备</Text>
         <Text style={styles.subtitle}>
           扫码或粘贴远控链接添加桌面端设备，点击设备即可继续远控会话。
@@ -209,7 +223,7 @@ export default function DeviceListScreen({
             }}
             style={[styles.input, error ? styles.inputError : null]}
             placeholder="https://your-remote.example.com?..."
-            placeholderTextColor={colors.faint}
+            placeholderTextColor={theme.colors.faint}
             multiline
             autoCapitalize="none"
             autoCorrect={false}
@@ -321,7 +335,7 @@ export default function DeviceListScreen({
               onChangeText={setRenameValue}
               style={styles.renameInput}
               placeholder="设备名称"
-              placeholderTextColor={colors.faint}
+              placeholderTextColor={theme.colors.faint}
               autoFocus
               maxLength={40}
               autoCapitalize="none"
@@ -396,10 +410,23 @@ export default function DeviceListScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = ({ colors, type }: Theme) =>
+  StyleSheet.create({
   safeArea: { backgroundColor: colors.void, flex: 1 },
   container: { padding: 24, paddingBottom: 48, gap: 14 },
+  headRow: { alignItems: 'center', flexDirection: 'row', gap: 10, justifyContent: 'space-between' },
   eyebrow: { ...type.monoEyebrow, color: colors.ultramarine },
+  themeButton: {
+    alignItems: 'center',
+    backgroundColor: colors.panelDeep,
+    borderColor: colors.hairline,
+    borderRadius: 10,
+    borderWidth: 1,
+    height: 34,
+    justifyContent: 'center',
+    width: 34,
+  },
+  themeIcon: { color: colors.accentMuted, fontSize: 16, lineHeight: 20 },
   title: { ...type.display, marginTop: 0 },
   subtitle: { ...type.body, marginBottom: 8 },
   updateCard: {
@@ -411,7 +438,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
     padding: 14,
   },
-  updateEyebrow: { ...type.monoEyebrow, color: '#9DB8FF' },
+  updateEyebrow: { ...type.monoEyebrow, color: colors.accentMuted },
   updateRow: { alignItems: 'center', flexDirection: 'row', gap: 10 },
   updateMain: { flex: 1 },
   updateText: { color: colors.text, fontSize: 14 },
@@ -520,7 +547,7 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 14,
   },
-  connectButtonText: { color: '#9DB8FF', fontSize: 15, fontWeight: '700' },
+  connectButtonText: { color: colors.accentMuted, fontSize: 15, fontWeight: '700' },
   clearButton: {
     alignItems: 'center',
     borderRadius: 14,
@@ -605,4 +632,5 @@ const styles = StyleSheet.create({
   },
   dialogDangerText: { color: colors.danger, fontSize: 15, fontWeight: '700' },
   pressed: { opacity: colors.pressed },
-});
+  });
+

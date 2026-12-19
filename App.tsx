@@ -1,5 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Linking,
+  StyleSheet,
+  Text,
+  useColorScheme,
+  View,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import RemoteShell from './src/components/RemoteShell';
@@ -13,7 +20,8 @@ import {
   upsertDevice,
   type RemoteDevice,
 } from './src/lib/secure-remote-store';
-import { colors, monoFont } from './src/lib/theme';
+import { ThemeProvider, useTheme, monoFont, type Theme, type ThemeMode } from './src/lib/theme';
+import { loadThemePreference, saveThemePreference } from './src/lib/theme-preferences';
 import { checkForUpdate, type UpdateCheckResult } from './src/lib/updater';
 
 const initialSafeAreaMetrics = {
@@ -28,6 +36,18 @@ export default function App() {
   const [webViewSession, setWebViewSession] = useState(0);
   const [scannerVisible, setScannerVisible] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  // null = 用户未手动选择过，跟随系统配色。
+  const [themePref, setThemePref] = useState<ThemeMode | null>(null);
+  const systemScheme = useColorScheme();
+  const resolvedThemeMode: ThemeMode = themePref ?? (systemScheme === 'light' ? 'light' : 'dark');
+
+  const handleThemeModeChange = useCallback((mode: ThemeMode) => {
+    setThemePref(mode);
+    void saveThemePreference(mode);
+  }, []);
+
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
 
   useEffect(() => {
     let active = true;
@@ -102,9 +122,10 @@ export default function App() {
     let active = true;
 
     const bootstrap = async () => {
-      const [storedDevices, initialLink] = await Promise.all([
+      const [storedDevices, initialLink, storedTheme] = await Promise.all([
         loadDevices(),
         Linking.getInitialURL().catch(() => null),
+        loadThemePreference(),
       ]);
 
       if (!active) {
@@ -112,6 +133,9 @@ export default function App() {
       }
 
       setDevices(storedDevices);
+      if (storedTheme) {
+        setThemePref(storedTheme);
+      }
       setReady(true);
 
       const linked = initialLink ? parseConnectDeepLink(initialLink) : null;
@@ -132,44 +156,53 @@ export default function App() {
   }, [connect, handleUrlEvent]);
 
   return (
-    <SafeAreaProvider initialMetrics={initialSafeAreaMetrics}>
-      <StatusBar style="light" />
-      {ready ? (
-        activeDevice ? (
-          <RemoteShell
-            key={webViewSession}
-            remoteUrl={activeDevice.url}
-            deviceName={activeDevice.name}
-            onExit={exitToDevices}
-          />
+    <ThemeProvider initialMode={resolvedThemeMode} onModeChange={handleThemeModeChange}>
+      <SafeAreaProvider initialMetrics={initialSafeAreaMetrics}>
+        <StatusBar style={resolvedThemeMode === 'light' ? 'dark' : 'light'} />
+        {ready ? (
+          activeDevice ? (
+            <RemoteShell
+              key={webViewSession}
+              remoteUrl={activeDevice.url}
+              deviceName={activeDevice.name}
+              onExit={exitToDevices}
+            />
+          ) : (
+            <DeviceListScreen
+              devices={devices}
+              activeDeviceId={null}
+              update={updateInfo}
+              onUpdateDismissed={() => setUpdateInfo(null)}
+              onConnect={connect}
+              onRenameDevice={handleRenameDevice}
+              onDeleteDevice={handleDeleteDevice}
+              onScanRequest={openScanner}
+            />
+          )
         ) : (
-          <DeviceListScreen
-            devices={devices}
-            activeDeviceId={null}
-            update={updateInfo}
-            onUpdateDismissed={() => setUpdateInfo(null)}
-            onConnect={connect}
-            onRenameDevice={handleRenameDevice}
-            onDeleteDevice={handleDeleteDevice}
-            onScanRequest={openScanner}
-          />
-        )
-      ) : (
-        <View style={styles.boot}>
-          <ActivityIndicator color={colors.ultramarine} size="large" />
-          <Text style={styles.bootText}>zcode ▸ linking</Text>
-        </View>
-      )}
-      <QRScannerScreen
-        visible={scannerVisible}
-        onClose={closeScanner}
-        onConnect={connectFromScanner}
-      />
-    </SafeAreaProvider>
+          <View style={styles.boot}>
+            <ActivityIndicator color={theme.colors.ultramarine} size="large" />
+            <Text style={styles.bootText}>zcode ▸ linking</Text>
+          </View>
+        )}
+        <QRScannerScreen
+          visible={scannerVisible}
+          onClose={closeScanner}
+          onConnect={connectFromScanner}
+        />
+      </SafeAreaProvider>
+    </ThemeProvider>
   );
 }
 
-const styles = StyleSheet.create({
-  boot: { alignItems: 'center', backgroundColor: colors.void, flex: 1, gap: 14, justifyContent: 'center' },
-  bootText: { color: colors.faint, fontFamily: monoFont, fontSize: 12, letterSpacing: 0.8 },
-});
+const createStyles = ({ colors }: Theme) =>
+  StyleSheet.create({
+    boot: {
+      alignItems: 'center',
+      backgroundColor: colors.void,
+      flex: 1,
+      gap: 14,
+      justifyContent: 'center',
+    },
+    bootText: { color: colors.faint, fontFamily: monoFont, fontSize: 12, letterSpacing: 0.8 },
+  });

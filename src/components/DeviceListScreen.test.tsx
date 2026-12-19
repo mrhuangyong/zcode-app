@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-
 import { Linking } from 'react-native';
 import DeviceListScreen from './DeviceListScreen';
 import type { RemoteDevice } from '../lib/secure-remote-store';
+import { ThemeProvider } from '../lib/theme';
 
 jest.mock('react-native-safe-area-context', () => {
   const React = jest.requireActual('react');
@@ -47,6 +48,33 @@ describe('DeviceListScreen', () => {
 
     expect(screen.getByText('Mac.local')).toBeTruthy();
     expect(screen.getByText(/sid=%5Bredacted%5D/)).toBeTruthy();
+  });
+
+  it('renders the theme toggle and flips it on press', async () => {
+    // 包真实 Provider：默认 context 的 setMode 是 noop，不会真正切换。
+    await render(
+      <ThemeProvider initialMode="dark">
+        <DeviceListScreen
+          devices={[makeDevice()]}
+          activeDeviceId={null}
+          update={null}
+          onUpdateDismissed={jest.fn()}
+          onConnect={jest.fn()}
+          onRenameDevice={jest.fn()}
+          onDeleteDevice={jest.fn()}
+          onScanRequest={jest.fn()}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByTestId('theme-toggle')).toBeTruthy();
+    expect(screen.getByLabelText('切换明亮主题')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('theme-toggle'));
+    });
+
+    expect(screen.getByLabelText('切换黑暗主题')).toBeTruthy();
   });
 
   it('shows an empty state when no devices are paired', async () => {

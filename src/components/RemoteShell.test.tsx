@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { WebViewProps } from 'react-native-webview';
 import RemoteShell from './RemoteShell';
 import AuthBrowserModal from './AuthBrowserModal';
+import { ThemeProvider } from '../lib/theme';
 
 jest.mock('expo-keep-awake', () => ({ useKeepAwake: jest.fn() }));
 
@@ -117,6 +118,28 @@ describe('RemoteShell', () => {
 
     expect(mockClearCache).toHaveBeenCalledWith(true);
     expect(mockReload).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders the theme toggle in the shell header', async () => {
+    await renderShell();
+
+    expect(screen.getByTestId('theme-toggle')).toBeTruthy();
+    // Context 默认暗色：按钮应提示切往明亮。
+    expect(screen.getByLabelText('切换明亮主题')).toBeTruthy();
+  });
+
+  it('toggles the theme through the header button', async () => {
+    const onModeChange = jest.fn();
+    await render(
+      <ThemeProvider initialMode="dark" onModeChange={onModeChange}>
+        <RemoteShell remoteUrl={remoteUrl} deviceName="Mac.local" onExit={jest.fn()} />
+      </ThemeProvider>,
+    );
+
+    await fireEvent.press(screen.getByTestId('theme-toggle'));
+
+    expect(onModeChange).toHaveBeenCalledWith('light');
+    expect(screen.getByLabelText('切换黑暗主题')).toBeTruthy();
   });
 
   it('uses the navigation policy for WebView and external links', async () => {

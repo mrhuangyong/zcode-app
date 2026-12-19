@@ -9,6 +9,11 @@ jest.mock('./src/lib/secure-remote-store', () => ({
   upsertDevice: jest.fn(async () => null),
 }));
 
+jest.mock('./src/lib/theme-preferences', () => ({
+  loadThemePreference: jest.fn(async () => null),
+  saveThemePreference: jest.fn(async () => true),
+}));
+
 jest.mock('./src/components/QRScannerScreen', () => ({
   __esModule: true,
   default: jest.fn(() => null),
@@ -21,6 +26,7 @@ jest.mock('./src/components/RemoteShell', () => ({
 
 import { act, render, waitFor } from '@testing-library/react-native';
 import { Linking, type EmitterSubscription } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import App from './App';
 import RemoteShell from './src/components/RemoteShell';
 import DeviceListScreen from './src/components/DeviceListScreen';
@@ -32,6 +38,7 @@ import {
   upsertDevice,
   type RemoteDevice,
 } from './src/lib/secure-remote-store';
+import { loadThemePreference } from './src/lib/theme-preferences';
 
 jest.mock('./src/components/DeviceListScreen', () => ({
   __esModule: true,
@@ -65,14 +72,18 @@ const remoteShellMock = RemoteShell as unknown as jest.Mock;
 const listMock = DeviceListScreen as unknown as jest.Mock;
 const scannerMock = QRScannerScreen as unknown as jest.Mock;
 
+const statusBarMock = StatusBar as unknown as jest.Mock;
+
 beforeEach(() => {
   remoteShellMock.mockClear();
   listMock.mockClear();
   scannerMock.mockClear();
+  statusBarMock.mockClear();
   (loadDevices as jest.Mock).mockReset().mockResolvedValue([]);
   (upsertDevice as jest.Mock).mockReset().mockResolvedValue(device);
   (renameDevice as jest.Mock).mockReset().mockResolvedValue([]);
   (deleteDevice as jest.Mock).mockReset().mockResolvedValue([]);
+  (loadThemePreference as jest.Mock).mockReset().mockResolvedValue(null);
   (Linking.getInitialURL as jest.Mock).mockReset().mockResolvedValue(null);
   (Linking.addEventListener as jest.Mock).mockClear();
 });
@@ -190,5 +201,17 @@ describe('App startup and device management', () => {
       expect.objectContaining({ visible: false }),
       undefined,
     );
+  });
+
+  it('applies a stored light theme and flips the status bar style', async () => {
+    (loadThemePreference as jest.Mock).mockResolvedValue('light');
+
+    await render(<App />);
+    await act(async () => {});
+
+    await waitFor(() => expect(statusBarMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ style: 'dark' }),
+      undefined,
+    ));
   });
 });

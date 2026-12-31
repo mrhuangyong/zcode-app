@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
-import { Linking } from 'react-native';
+import { BackHandler, Linking, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { WebViewProps } from 'react-native-webview';
 import RemoteShell from './RemoteShell';
@@ -11,16 +11,21 @@ jest.mock('expo-keep-awake', () => ({ useKeepAwake: jest.fn() }));
 
 const mockReload = jest.fn();
 const mockClearCache = jest.fn();
+const mockGoBack = jest.fn();
 const mockWebViewImpl: jest.Mock = jest.fn(() => null);
 
 jest.mock('react-native-webview', () => {
   const React = jest.requireActual('react');
   return {
     __esModule: true,
-    // forwardRef 让 mock 能接收 ref 并暴露 reload，供顶栏刷新按钮等 imperative 调用断言。
+    // forwardRef 让 mock 能接收 ref 并暴露 reload/goBack，供顶栏刷新与返回键等 imperative 调用断言。
     default: React.forwardRef(function WebViewMock(props: WebViewProps, ref: React.Ref<unknown>) {
       mockWebViewImpl(props);
-      React.useImperativeHandle(ref, () => ({ reload: mockReload, clearCache: mockClearCache }));
+      React.useImperativeHandle(ref, () => ({
+        reload: mockReload,
+        clearCache: mockClearCache,
+        goBack: mockGoBack,
+      }));
       return null;
     }),
   };
@@ -60,6 +65,7 @@ beforeEach(() => {
   authBrowserMock.mockClear();
   mockReload.mockClear();
   mockClearCache.mockClear();
+  mockGoBack.mockClear();
 });
 
 describe('RemoteShell', () => {
@@ -260,5 +266,74 @@ describe('RemoteShell', () => {
 
     expect(openURL).toHaveBeenCalledWith(remoteUrl);
     openURL.mockRestore();
+  });
+
+  it('disables automatic iOS content inset adjustment to avoid a blank strip under the header', async () => {
+    await renderShell();
+
+    const props = webViewMock.mock.calls[0][0];
+    // iOS 26 会把 WebView 内容再向下推一段状态栏高度；安全区由 SafeAreaView 负责，
+    // WebView 自身必须关闭自动 inset 调整。
+    expect(props.automaticallyAdjustContentInsets).toBe(false);
+    expect(props.contentInsetAdjustmentBehavior).toBe('never');
+  });
+});
+
+describe('RemoteShell Android hardware back', () => {
+  let backPressHandler: (() => boolean) | null = null;
+  const originalPlatformOS = Platform.OS;
+
+  beforeEach(() => {
+    // BackHandler 订阅仅在 Android 生效，而 jest-expo 默认以 iOS 平台跑测试。
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    backPressHandler = null;
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
+      backPressHandler = handler as () => boolean;
+      return { remove: jest.fn() };
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: originalPlatformOS });
+    jest.restoreAllMocks();
+  });
+
+  it('walks WebView history while the page can go back', async () => {
+    const onExit = jest.fn();
+    await renderShell({ onExit });
+
+    const props = webViewMock.mock.calls[0][0];
+    await act(async () => {
+      props.onNavigationStateChange({ url: remoteUrl, title: 'Remote Control', canGoBack: true });
+    });
+
+    let handled = false;
+    await act(async () => {
+      handled = backPressHandler?.() ?? false;
+    });
+
+    expect(handled).toBe(true);
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+    expect(onExit).not.toHaveBeenCalled();
+  });
+
+  it('returns to the device list instead of exiting the app once the page is back at the remote home', async () => {
+    const onExit = jest.fn();
+    await renderShell({ onExit });
+
+    const props = webViewMock.mock.calls[0][0];
+    await act(async () => {
+      props.onNavigationStateChange({ url: remoteUrl, title: 'Remote Control', canGoBack: false });
+    });
+
+    let handled = false;
+    await act(async () => {
+      handled = backPressHandler?.() ?? false;
+    });
+
+    // 必须返回 true 拦截系统默认行为，否则默认会退出整个应用到桌面。
+    expect(handled).toBe(true);
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(mockGoBack).not.toHaveBeenCalled();
   });
 });

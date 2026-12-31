@@ -190,11 +190,13 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
         return true;
       }
 
-      return false;
+      // WebView 已无历史可退（含站内返回到远控首页）：回设备列表而不是退出应用。
+      onExit();
+      return true;
     });
 
     return () => subscription.remove();
-  }, [canGoBack]);
+  }, [canGoBack, onExit]);
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
@@ -261,7 +263,11 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         allowsBackForwardNavigationGestures
-        automaticallyAdjustContentInsets
+        // iOS 26 起自动 contentInset 会在 WebView 已处于安全区内时仍把页面内容向下推
+        // （顶栏下方出现约一倍状态栏高度的空白）。安全区定位已由 SafeAreaView 负责，
+        // 这里彻底关闭自动调整，避免双重留白。
+        automaticallyAdjustContentInsets={false}
+        contentInsetAdjustmentBehavior="never"
         pullToRefreshEnabled
         startInLoadingState
         renderLoading={() => (

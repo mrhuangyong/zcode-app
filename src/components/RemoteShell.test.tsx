@@ -268,6 +268,31 @@ describe('RemoteShell', () => {
     openURL.mockRestore();
   });
 
+  it('injects the temporary DOM probe alongside the browser shim', async () => {
+    await renderShell();
+
+    const props = webViewMock.mock.calls[0][0];
+    expect(props.injectedJavaScriptBeforeContentLoaded).toContain('oauth_pending_logins');
+    expect(props.injectedJavaScriptBeforeContentLoaded).toContain("postMessage('DOMPROBE::'");
+  });
+
+  it('shows the DOM probe banner when the page posts probe data', async () => {
+    await renderShell();
+
+    const props = webViewMock.mock.calls[0][0];
+    await act(async () => {
+      props.onMessage({ nativeEvent: { data: 'DOMPROBE::viewport 393x800\ndiv.top=64' } });
+    });
+
+    expect(screen.getByTestId('dom-probe-banner')).toBeTruthy();
+    expect(screen.getByText(/viewport 393x800/)).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('dom-probe-dismiss'));
+    });
+    expect(screen.queryByTestId('dom-probe-banner')).toBeNull();
+  });
+
   it('disables automatic iOS content inset adjustment to avoid a blank strip under the header', async () => {
     await renderShell();
 

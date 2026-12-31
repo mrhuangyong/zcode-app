@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,10 +11,17 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  cancelApkDownload,
+  downloadApk,
+  formatBytes,
+  installApk,
+  type DownloadProgress,
+} from '../lib/apk-download';
 import { normalizeRemoteUrl, redactRemoteUrl } from '../lib/remote-url';
 import type { RemoteDevice } from '../lib/secure-remote-store';
 import { useTheme, monoFont, type Theme } from '../lib/theme';
-import type { UpdateCheckResult } from '../lib/updater';
+import type { RemoteRelease, UpdateCheckResult } from '../lib/updater';
 
 type DeviceListScreenProps = {
   devices: RemoteDevice[];
@@ -33,6 +41,183 @@ function formatLastConnected(timestamp: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
     date.getHours(),
   )}:${pad(date.getMinutes())}`;
+}
+
+type UpdateBannerProps = {
+  release: RemoteRelease;
+  currentVersion: string;
+  onDismiss: () => void;
+};
+
+// 更新卡片独立成组件，由调用方按版本号设置 key：版本变化时整卡重挂载，
+// 下载状态随之归零（避免 effect 内 setState，也杜绝「立即安装」指向旧 APK）。
+function UpdateBanner({ release, currentVersion, onDismiss }: UpdateBannerProps) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  // iOS 无法安装 APK：保持跳系统浏览器直链；Android 走应用内下载 + 系统安装器。
+  const isAndroid = Platform.OS === 'android';
+  // 状态机：idle（下载）→ downloading（进度/取消）→ ready（安装）→ failed（重试）。
+  const [downloadStage, setDownloadStage] = useState<
+    'idle' | 'downloading' | 'ready' | 'failed'
+  >('idle');
+  const [progress, setProgress] = useState<DownloadProgress>({
+    receivedBytes: 0,
+    totalBytes: 0,
+    percent: 0,
+  });
+  const [downloadedUri, setDownloadedUri] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const lastProgressAtRef = useRef(0);
+
+  const handleDownloadProgress = useCallback((next: DownloadProgress) => {
+    const now = Date.now();
+    // 分片回调非常密集：节流到 ~200ms，完成时立即同步最终进度。
+    if (next.percent >= 100 || now - lastProgressAtRef.current >= 200) {
+      lastProgressAtRef.current = now;
+      setProgress(next);
+    }
+  }, []);
+
+  const startDownload = useCallback(
+    (apkUrl: string, version: string) => {
+      setUpdateError(null);
+      setProgress({ receivedBytes: 0, totalBytes: 0, percent: 0 });
+      setDownloadStage('downloading');
+
+      void downloadApk(apkUrl, version, handleDownloadProgress).then((outcome) => {
+        if (outcome.ok) {
+          setDownloadedUri(outcome.uri);
+          setDownloadStage('ready');
+        } else if (outcome.reason === 'cancelled') {
+          setDownloadStage('idle');
+        } else {
+          setDownloadStage('failed');
+          setUpdateError('下载中断：GitHub 连接不稳定，可重试，或改用浏览器下载。');
+        }
+      });
+    },
+    [handleDownloadProgress],
+  );
+
+  const startInstall = useCallback(async (uri: string) => {
+    setUpdateError(null);
+    const outcome = await installApk(uri);
+
+    if (!outcome.ok) {
+      // APK 已在本地，保持 ready 阶段：授权后直接再按「立即安装」。
+      setUpdateError(
+        outcome.reason === 'permission-denied'
+          ? '尚未允许安装：请在系统弹出的「安装未知应用」设置中授权本应用后重试。'
+          : `无法拉起系统安装器${outcome.message ? `（${outcome.message}）` : ''}，可改用浏览器下载。`,
+      );
+    }
+  }, []);
+
+  return (
+    <View testID="update-banner" style={styles.updateCard}>
+      <Text style={styles.updateEyebrow}>update ▸ available</Text>
+      <View style={styles.updateRow}>
+        <View style={styles.updateMain}>
+          <Text style={styles.updateText}>
+            发现新版本 v{release.version}（当前 v{currentVersion}）
+          </Text>
+          {isAndroid && downloadStage === 'downloading' ? (
+            <Text testID="update-progress-text" style={styles.updateProgressText}>
+              {progress.totalBytes > 0
+                ? `已下载 ${formatBytes(progress.receivedBytes)} / ${formatBytes(
+                    progress.totalBytes,
+                  )}（${progress.percent}%）`
+                : '正在连接 GitHub…'}
+            </Text>
+          ) : null}
+        </View>
+        {!isAndroid ? (
+          <Pressable
+            testID="update-download-button"
+            accessibilityRole="button"
+            accessibilityLabel={`下载新版本 v${release.version}`}
+            onPress={() => void Linking.openURL(release.apkUrl)}
+            style={({ pressed }) => [styles.updateButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.updateButtonText}>下载</Text>
+          </Pressable>
+        ) : downloadStage === 'downloading' ? (
+          <Pressable
+            testID="update-cancel-button"
+            accessibilityRole="button"
+            accessibilityLabel="取消下载新版本"
+            onPress={() => void cancelApkDownload()}
+            style={({ pressed }) => [styles.updateCancelButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.updateCancelText}>取消</Text>
+          </Pressable>
+        ) : downloadStage === 'ready' && downloadedUri ? (
+          <Pressable
+            testID="update-install-button"
+            accessibilityRole="button"
+            accessibilityLabel={`安装新版本 v${release.version}`}
+            onPress={() => void startInstall(downloadedUri)}
+            style={({ pressed }) => [styles.updateButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.updateButtonText}>立即安装</Text>
+          </Pressable>
+        ) : downloadStage === 'failed' ? (
+          <Pressable
+            testID="update-retry-button"
+            accessibilityRole="button"
+            accessibilityLabel="重试下载新版本"
+            onPress={() => startDownload(release.apkUrl, release.version)}
+            style={({ pressed }) => [styles.updateButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.updateButtonText}>重试</Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            testID="update-download-button"
+            accessibilityRole="button"
+            accessibilityLabel={`下载新版本 v${release.version}`}
+            onPress={() => startDownload(release.apkUrl, release.version)}
+            style={({ pressed }) => [styles.updateButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.updateButtonText}>下载</Text>
+          </Pressable>
+        )}
+        <Pressable
+          testID="update-dismiss-button"
+          accessibilityRole="button"
+          accessibilityLabel="忽略本次更新提示"
+          onPress={onDismiss}
+          style={({ pressed }) => [styles.updateDismiss, pressed && styles.pressed]}
+          hitSlop={8}
+        >
+          <Text style={styles.updateDismissText}>✕</Text>
+        </Pressable>
+      </View>
+      {isAndroid && downloadStage === 'downloading' ? (
+        <View style={styles.updateProgressTrack}>
+          <View
+            style={[styles.updateProgressFill, { width: `${Math.max(3, progress.percent)}%` }]}
+          />
+        </View>
+      ) : null}
+      {updateError ? (
+        <View style={styles.updateErrorBlock}>
+          <Text testID="update-error" style={styles.updateErrorText}>
+            {updateError}
+          </Text>
+          <Pressable
+            testID="update-browser-button"
+            accessibilityRole="button"
+            accessibilityLabel="用系统浏览器下载新版本"
+            onPress={() => void Linking.openURL(release.apkUrl)}
+            style={({ pressed }) => [pressed && styles.pressed]}
+          >
+            <Text style={styles.updateBrowserText}>▸ 用浏览器下载</Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 export default function DeviceListScreen({
@@ -116,35 +301,12 @@ export default function DeviceListScreen({
         </Text>
 
         {update?.available ? (
-          <View testID="update-banner" style={styles.updateCard}>
-            <Text style={styles.updateEyebrow}>update ▸ available</Text>
-            <View style={styles.updateRow}>
-              <View style={styles.updateMain}>
-                <Text style={styles.updateText}>
-                  发现新版本 v{update.release.version}（当前 v{update.currentVersion}）
-                </Text>
-              </View>
-              <Pressable
-                testID="update-download-button"
-                accessibilityRole="button"
-                accessibilityLabel={`下载新版本 v${update.release.version}`}
-                onPress={() => void Linking.openURL(update.release.apkUrl)}
-                style={({ pressed }) => [styles.updateButton, pressed && styles.pressed]}
-              >
-                <Text style={styles.updateButtonText}>下载</Text>
-              </Pressable>
-              <Pressable
-                testID="update-dismiss-button"
-                accessibilityRole="button"
-                accessibilityLabel="忽略本次更新提示"
-                onPress={onUpdateDismissed}
-                style={({ pressed }) => [styles.updateDismiss, pressed && styles.pressed]}
-                hitSlop={8}
-              >
-                <Text style={styles.updateDismissText}>✕</Text>
-              </Pressable>
-            </View>
-          </View>
+          <UpdateBanner
+            key={update.release.version}
+            release={update.release}
+            currentVersion={update.currentVersion}
+            onDismiss={onUpdateDismissed}
+          />
         ) : null}
 
         {devices.length === 0 ? (
@@ -450,6 +612,27 @@ const createStyles = ({ colors, type }: Theme) =>
     paddingVertical: 9,
   },
   updateButtonText: { color: colors.onAccent, fontSize: 13, fontWeight: '700' },
+  updateCancelButton: {
+    alignItems: 'center',
+    backgroundColor: colors.panelDeep,
+    borderColor: colors.hairline,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+  },
+  updateCancelText: { color: colors.dim, fontSize: 13, fontWeight: '700' },
+  updateProgressText: { ...type.monoReadout, color: colors.faint, marginTop: 4 },
+  updateProgressTrack: {
+    backgroundColor: colors.hairline,
+    borderRadius: 3,
+    height: 4,
+    overflow: 'hidden',
+  },
+  updateProgressFill: { backgroundColor: colors.ultramarine, height: '100%' },
+  updateErrorBlock: { gap: 6, marginTop: 2 },
+  updateErrorText: { color: colors.danger, fontSize: 12.5, lineHeight: 18 },
+  updateBrowserText: { ...type.monoEyebrow, color: colors.accentMuted },
   updateDismiss: {
     alignItems: 'center',
     height: 34,

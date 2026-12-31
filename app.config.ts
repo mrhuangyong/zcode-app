@@ -54,7 +54,9 @@ const config: ExpoConfig = {
     package: 'ai.zcode.remote',
     versionCode: versionInfo.androidVersionCode,
     allowBackup: false,
-    permissions: ['CAMERA', 'RECORD_AUDIO', 'VIBRATE'],
+    // REQUEST_INSTALL_PACKAGES：应用内更新需拉起系统包安装器安装下载的 APK
+    // （Android 8+ 由「安装未知应用」设置页授权，非危险权限弹窗）。
+    permissions: ['CAMERA', 'RECORD_AUDIO', 'VIBRATE', 'REQUEST_INSTALL_PACKAGES'],
     softwareKeyboardLayoutMode: 'resize',
     adaptiveIcon: {
       backgroundColor: '#080B12',

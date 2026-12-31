@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 import DeviceListScreen from './DeviceListScreen';
 import type { RemoteDevice } from '../lib/secure-remote-store';
 import { ThemeProvider } from '../lib/theme';
@@ -10,6 +10,27 @@ jest.mock('react-native-safe-area-context', () => {
     SafeAreaView: jest.fn(({ children }) => <>{children}</>),
   };
 });
+
+const mockDownloadApk = jest.fn();
+const mockCancelApkDownload = jest.fn();
+const mockInstallApk = jest.fn();
+
+jest.mock('../lib/apk-download', () => ({
+  __esModule: true,
+  downloadApk: (...args: unknown[]) => mockDownloadApk(...args),
+  cancelApkDownload: (...args: unknown[]) => mockCancelApkDownload(...args),
+  installApk: (...args: unknown[]) => mockInstallApk(...args),
+  formatBytes: (bytes: number) => `${bytes} B`,
+  buildApkFileName: (version: string) => `zcode-remote-v${version}.apk`,
+  downloadPercent: (received: number, total: number) =>
+    total > 0 ? Math.round((received / total) * 100) : 0,
+  APK_MIME_TYPE: 'application/vnd.android.package-archive',
+}));
+
+// RemoteShell 同款手法：jest-expo 默认以 iOS 跑测试，Android 分支用 defineProperty 切换。
+function setPlatformOS(value: 'ios' | 'android') {
+  Object.defineProperty(Platform, 'OS', { configurable: true, value });
+}
 
 const remoteUrl =
   'https://zcode.z.ai/remote/v4?sid=session-id&hash=encoded%2Fvalue%3D&t=1&mid=mid&name=Mac.local&app_version=3.7.7';
@@ -393,5 +414,134 @@ describe('DeviceListScreen', () => {
     });
 
     expect(onScanRequest).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('DeviceListScreen Android in-app update', () => {
+  const release = {
+    version: '1.0.1',
+    apkUrl:
+      'https://github.com/mrhuangyong/zcode-app/releases/download/v1.0.1/zcode-remote-v1.0.1.apk',
+    notes: '',
+  };
+
+  async function renderWithUpdate() {
+    await render(
+      <DeviceListScreen
+        devices={[]}
+        activeDeviceId={null}
+        update={{ available: true, currentVersion: '1.0.0', release }}
+        onUpdateDismissed={jest.fn()}
+        onConnect={jest.fn()}
+        onRenameDevice={jest.fn()}
+        onDeleteDevice={jest.fn()}
+        onScanRequest={jest.fn()}
+      />,
+    );
+  }
+
+  beforeEach(() => {
+    mockDownloadApk.mockReset();
+    mockCancelApkDownload.mockReset();
+    mockInstallApk.mockReset();
+    setPlatformOS('android');
+  });
+
+  afterEach(() => {
+    setPlatformOS('ios');
+  });
+
+  it('downloads the apk in-app with visible progress, then offers install', async () => {
+    let resolveDownload!: (outcome: { ok: true; uri: string } | { ok: false; reason: string }) => void;
+    mockDownloadApk.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveDownload = resolve;
+        }),
+    );
+    await renderWithUpdate();
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('update-download-button'));
+    });
+
+    expect(mockDownloadApk).toHaveBeenCalledWith(
+      release.apkUrl,
+      release.version,
+      expect.any(Function),
+    );
+    expect(screen.getByTestId('update-cancel-button')).toBeTruthy();
+
+    const onProgress = mockDownloadApk.mock.calls[0][2] as (p: {
+      receivedBytes: number;
+      totalBytes: number;
+      percent: number;
+    }) => void;
+    await act(async () => {
+      onProgress({ receivedBytes: 512, totalBytes: 1024, percent: 50 });
+    });
+    expect(screen.getByText(/50%/)).toBeTruthy();
+
+    await act(async () => {
+      resolveDownload({ ok: true, uri: '/mock-cache/zcode-remote-v1.0.1.apk' });
+    });
+    expect(screen.getByTestId('update-install-button')).toBeTruthy();
+
+    mockInstallApk.mockResolvedValue({ ok: true });
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('update-install-button'));
+    });
+    expect(mockInstallApk).toHaveBeenCalledWith('/mock-cache/zcode-remote-v1.0.1.apk');
+  });
+
+  it('cancels an in-flight download', async () => {
+    mockDownloadApk.mockImplementation(() => new Promise(() => {}));
+    mockCancelApkDownload.mockResolvedValue(undefined);
+    await renderWithUpdate();
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('update-download-button'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('update-cancel-button'));
+    });
+
+    expect(mockCancelApkDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to browser download when the in-app download fails', async () => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    mockDownloadApk.mockResolvedValue({ ok: false, reason: 'error' });
+    await renderWithUpdate();
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('update-download-button'));
+    });
+
+    expect(screen.getByTestId('update-retry-button')).toBeTruthy();
+    expect(screen.getByTestId('update-error')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('update-browser-button'));
+    });
+
+    expect(openURL).toHaveBeenCalledWith(release.apkUrl);
+    openURL.mockRestore();
+  });
+
+  it('shows a grant hint when install permission is denied', async () => {
+    mockDownloadApk.mockResolvedValue({ ok: true, uri: '/mock-cache/a.apk' });
+    mockInstallApk.mockResolvedValue({ ok: false, reason: 'permission-denied' });
+    await renderWithUpdate();
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('update-download-button'));
+    });
+    expect(screen.getByTestId('update-install-button')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('update-install-button'));
+    });
+    expect(screen.getByTestId('update-error').props.children).toContain('安装未知应用');
   });
 });

@@ -43,7 +43,7 @@ npm run android:release  # Android release APK
 - 组件用函数组件 + hooks，样式用 `StyleSheet.create`；颜色与字体统一取自 `src/lib/theme.tsx`：组件内经 `useTheme()` 取 `theme`（含 `colors` / `type` / `mode`），样式写 `createStyles(theme)` 工厂 + `useMemo`，**不要**在组件里写散落色值或静态导入 colors。语义：`ultramarine` 只用于可交互元素，`signal` 只用于链路已建立/已验证状态，`danger` 只用于错误提示，`accentMuted` 是顶栏小按钮交互色，`subtle` 是次级表面；暗色模式背景 `void #080B12` 与启动图保持一致（明亮模式 `#F3F5FA`）。例外：扫码页相机取景区（容器/取景框/连接遮罩）恒暗不随主题。偏好持久化走 `src/lib/theme-preferences.ts`（SecureStore `zcode.ui.theme.v1`），未选择时跟随系统。
 - 终端等宽字体（iOS Menlo / 其他 monospace）用于状态读出、眉题与链接预览等"仪器读数"文案；用户引导文案保持中文无衬线。
 - 交互元素提供 `testID` 与 `accessibilityLabel`（现有测试依赖）。
-- Android 返回键优先 `webView.goBack()`，不能回退才退出（`RemoteShell` 中 BackHandler）。
+- Android 返回键优先 `webView.goBack()`；无可回退历史（含站内返回到远控首页）时回到设备列表（`onExit`），不退出应用（`RemoteShell` 中 BackHandler）。
 
 ## 本机环境注意
 
@@ -56,4 +56,4 @@ npm run android:release  # Android release APK
 - 版本号唯一事实来源：`version.json`（`version` / `androidVersionCode` / `iosBuildNumber`），`app.config.ts` 从中读取；**不要**在 app.config.ts 里硬编码版本。
 - push 到 main → `.github/workflows/release.yml`：`scripts/bump-version.mjs` 自增版本 → 提交回 main（`[skip ci]` 防循环）→ 打 tag `vX.Y.Z` → `expo prebuild` → `scripts/inject-android-signing.mjs` 注入正式签名 → gradle 出 APK → 上传为 GitHub Release 附件 `zcode-remote-vX.Y.Z.apk`。
 - 正式签名 keystore：`~/projects/aieditor/keystores/zcode-remote.keystore`（密码同目录 `.password` 文件，alias `zcoderemote`）。**务必备份**，丢失后用户必须卸载重装。GitHub secrets：`ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`。
-- 应用内更新：`src/lib/updater.ts` 匿名查 `api.github.com/repos/mrhuangyong/zcode-app/releases/latest`（仓库需保持公开），对比 `Constants.expoConfig.version`，新版本时 DeviceListScreen 顶部出更新卡片，下载走系统浏览器打开 Release 附件直链。改 GitHub 仓库地址需同步 `updater.ts` 的 `GITHUB_REPO`。
+- 应用内更新：`src/lib/updater.ts` 匿名查 `api.github.com/repos/mrhuangyong/zcode-app/releases/latest`（仓库需保持公开），对比 `Constants.expoConfig.version`，新版本时 DeviceListScreen 顶部出更新卡片。Android 走应用内下载与安装：`src/lib/apk-download.ts` 用 expo-file-system（legacy API，`DownloadResumable`）下载到缓存目录（带进度、可取消），先经 `REQUEST_INSTALL_PACKAGES`（app.config.ts `android.permissions`）授权「安装未知应用」，再用 expo-intent-launcher 以 content:// URI 拉起系统包安装器；下载失败兜底浏览器直链。iOS 无法安装 APK，保持浏览器直链。改 GitHub 仓库地址需同步 `updater.ts` 的 `GITHUB_REPO`。

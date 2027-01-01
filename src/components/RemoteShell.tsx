@@ -83,11 +83,21 @@ const BROWSER_SHIM = `
 // 或固定高度底对齐布局，为浏览器/桌面端设计）。应用壳已有自己的顶栏，这份预留
 // 在页面上方形成一大段空白（小米设备 DOM 探针实测：header 内部 strong 标题前
 // 空置 0~54px）。选择器级 CSS 覆盖压缩它；页面改版后选择器失效则自动无副作用。
+//
+// 注意两类带的处理方式不同，不能共用规则：
+//   阅读页 header.preview-head —— 标题「题材.md」本身要保留，只清内部预留。
+//     不能用 height:0/overflow:hidden，否则标题一起被藏掉（用户已验证当前规则有效）。
+//   工作台首页 header.home-top —— 50px 的独立顶栏（pos=static，文档流内），
+//     浏览器里显示账号等控件，在壳里只剩同色空壳。必须整条 display:none：
+//     height:auto 会被带内控件（账号按钮 42px）重新撑开。
+// 工作台概览页（.project-identity 从 top=46 起）的成因尚无直接证据，未在此处理，
+// 需用长按设备名的探针取证后再加规则。
 const READER_TOP_FIX = `
 (function() {
   var style = document.createElement('style');
   style.textContent =
     'header.preview-head{height:auto!important;min-height:0!important;padding-top:0!important;justify-content:flex-start!important}' +
+    'header.home-top,.home-top{display:none!important}' +
     'header.preview-head>:empty{display:none!important}' +
     'header.preview-head>.invisible{display:none!important}' +
     'header.preview-head>:first-child{margin-top:0!important}';

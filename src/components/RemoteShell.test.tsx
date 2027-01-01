@@ -280,6 +280,10 @@ describe('RemoteShell', () => {
     // 阅读页顶部预留压缩：选择器级覆盖 header.preview-head。
     expect(props.injectedJavaScriptBeforeContentLoaded).toContain('header.preview-head');
     expect(props.injectedJavaScriptBeforeContentLoaded).toContain('padding-top:0!important');
+    // 工作台首页的独立页面顶栏整条收掉（header 与类名两种写法合并为一个选择器组）。
+    expect(props.injectedJavaScriptBeforeContentLoaded).toContain(
+      'header.home-top,.home-top{display:none!important}',
+    );
     // 诊断探针默认关闭，长按设备名后才注入。
     expect(props.injectedJavaScriptBeforeContentLoaded).not.toContain('DOMPROBE');
   });

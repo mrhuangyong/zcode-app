@@ -5,6 +5,7 @@ import {
   Linking,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -127,6 +128,50 @@ const DOM_PROBE = `
         var cs = getComputedStyle(el);
         lines.push(sel + ' pt=' + cs.paddingTop + ' mt=' + cs.marginTop + ' top=' + Math.round(el.getBoundingClientRect().top));
       });
+      // 顶部空隙归因：从页面最上方可见内容沿 DOM 向上回溯，逐层报告祖先链的
+      // 盒模型与前置兄弟，直接指出是哪一层的 padding/margin/占位子项制造了空隙。
+      // 完整类名（不截断）+ 内联 style + data 属性，便于书写精确的覆盖选择器。
+      try {
+        var first = document.elementFromPoint(w / 2, 1);
+        // 跳过本身就是全屏容器的元素，定位到第一个真正有内容的头部块。
+        var node = first;
+        for (var hop = 0; hop < 40 && node; hop++) {
+          var nr = node.getBoundingClientRect();
+          if (nr.top > 4 && nr.height < window.innerHeight * 0.9) break;
+          node = node.parentElement;
+        }
+        if (!node) node = first;
+        var chain = [];
+        var cur = node;
+        for (var i = 0; i < 12 && cur && cur !== document.body; i++) {
+          var ccs = getComputedStyle(cur);
+          var cr = cur.getBoundingClientRect();
+          chain.push('<' + cur.tagName.toLowerCase() + '> .' + (typeof cur.className === 'string' ? cur.className : '').split(/\\s+/).join('.') +
+            ' top=' + Math.round(cr.top) + ' h=' + Math.round(cr.height) +
+            ' pt=' + ccs.paddingTop + ' mt=' + ccs.marginTop + ' pos=' + ccs.position + ' top:' + ccs.top +
+            ' disp=' + ccs.display + ' jc=' + ccs.justifyContent + ' ai=' + ccs.alignItems +
+            (cur.getAttribute('style') ? ' style="' + cur.getAttribute('style').slice(0, 120) + '"' : ''));
+          // 该层的前置兄弟（占位元素/隐藏工具栏常在此）
+          var prev = cur.previousElementSibling;
+          if (prev) {
+            var pcs = getComputedStyle(prev);
+            var pr = prev.getBoundingClientRect();
+            chain.push('  ^prev <' + prev.tagName.toLowerCase() + '> .' + (typeof prev.className === 'string' ? prev.className : '').split(/\\s+/).join('.') +
+              ' top=' + Math.round(pr.top) + ' h=' + Math.round(pr.height) + ' vis=' + pcs.visibility + ' disp=' + pcs.display + ' op=' + pcs.opacity);
+          }
+          // 父层的第一个子项（空隙常是父层里排在头部前面的占位子项）
+          if (i === 0 && cur.parentElement && cur.parentElement.firstElementChild && cur.parentElement.firstElementChild !== cur) {
+            var fc = cur.parentElement.firstElementChild;
+            var fcs = getComputedStyle(fc);
+            var fr = fc.getBoundingClientRect();
+            chain.push('  ^firstchild <' + fc.tagName.toLowerCase() + '> .' + (typeof fc.className === 'string' ? fc.className : '').split(/\\s+/).join('.') +
+              ' top=' + Math.round(fr.top) + ' h=' + Math.round(fr.height) + ' vis=' + fcs.visibility + ' disp=' + fcs.display);
+          }
+          cur = cur.parentElement;
+        }
+        lines.push('-- gap trace --');
+        for (var c = 0; c < chain.length && c < 16; c++) lines.push(chain[c]);
+      } catch (e2) {}
       var hdr = document.querySelector('header.preview-head');
       if (hdr) {
         var hcs = getComputedStyle(hdr);
@@ -366,9 +411,11 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
               <Text style={styles.probeDismiss}>✕</Text>
             </Pressable>
           </View>
-          <Text selectable style={styles.probeText}>
-            {domProbe}
-          </Text>
+          <ScrollView style={styles.probeScroll} nestedScrollEnabled>
+            <Text selectable style={styles.probeText}>
+              {domProbe}
+            </Text>
+          </ScrollView>
         </View>
       ) : null}
       <WebView
@@ -513,13 +560,14 @@ const createStyles = ({ colors, type }: Theme) =>
     borderBottomColor: colors.hairline,
     borderBottomWidth: 1,
     gap: 4,
-    maxHeight: 180,
+    maxHeight: 260,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
   probeHead: { alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
   probeTitle: { color: colors.accentMuted, fontFamily: monoFont, fontSize: 11 },
   probeDismiss: { color: colors.faint, fontSize: 14, padding: 4 },
+  probeScroll: { flexShrink: 1 },
   probeText: {
     color: colors.dim,
     fontFamily: monoFont,

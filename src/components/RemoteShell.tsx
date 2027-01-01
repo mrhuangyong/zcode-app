@@ -14,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import WebView, { type WebViewNavigation } from 'react-native-webview';
 import { resolveIntentTargetUrl, resolveNavigationTarget } from '../lib/navigation';
 import { isHomeOrigin } from '../lib/remote-url';
-import { useTheme, type Theme } from '../lib/theme';
+import { useTheme, monoFont, type Theme } from '../lib/theme';
 import AuthBrowserModal from './AuthBrowserModal';
 import ErrorScreen from './ErrorScreen';
 
@@ -93,6 +93,63 @@ const READER_TOP_FIX = `
 })();
 `;
 
+// 隐藏诊断工具：长按顶栏设备名开关。注入后周期采样页面顶部 250px 区域的元素
+// 结构与盒模型，经 postMessage 回传显示在横幅里，用于定位「页面自带顶部预留」
+// 这类布局问题（历史上 preview-head 一例即由此定位）。再次长按即关闭，探针
+// 下一跳自我清除，不在页面上留下任何常驻痕迹。
+const DOM_PROBE = `
+(function() {
+  if (window.__domProbeTimer) return;
+  var last = '';
+  function cls(el) {
+    var c = typeof el.className === 'string' ? el.className.split(/\\s+/).slice(0, 5).join('.') : '';
+    return c ? '.' + c : '';
+  }
+  function sample() {
+    try {
+      if (window.__domProbeDisabled) {
+        clearInterval(window.__domProbeTimer);
+        window.__domProbeTimer = null;
+        return;
+      }
+      if (!window.ReactNativeWebView) return;
+      var w = window.innerWidth;
+      var lines = ['viewport ' + w + 'x' + window.innerHeight + ' dpr=' + window.devicePixelRatio];
+      for (var y = 10; y <= 250; y += 30) {
+        var el = document.elementFromPoint(w / 2, y);
+        if (!el) { lines.push('y=' + y + ' null'); continue; }
+        var r = el.getBoundingClientRect();
+        lines.push('y=' + y + ' <' + el.tagName.toLowerCase() + cls(el) + '> top=' + Math.round(r.top) + ' h=' + Math.round(r.height));
+      }
+      ['html', 'body', '#root'].forEach(function(sel) {
+        var el = document.querySelector(sel);
+        if (!el) return;
+        var cs = getComputedStyle(el);
+        lines.push(sel + ' pt=' + cs.paddingTop + ' mt=' + cs.marginTop + ' top=' + Math.round(el.getBoundingClientRect().top));
+      });
+      var hdr = document.querySelector('header.preview-head');
+      if (hdr) {
+        var hcs = getComputedStyle(hdr);
+        lines.push('preview-head pt=' + hcs.paddingTop + ' h=' + Math.round(hdr.getBoundingClientRect().height));
+        var hk = hdr.children;
+        for (var k = 0; k < hk.length && k < 4; k++) {
+          var ke = hk[k];
+          var kr = ke.getBoundingClientRect();
+          lines.push(' hdr>' + ke.tagName.toLowerCase() + cls(ke) + ' top=' + Math.round(kr.top) + ' h=' + Math.round(kr.height) + ' vis=' + getComputedStyle(ke).visibility);
+        }
+      }
+      var text = lines.join('\\n');
+      if (text !== last) {
+        last = text;
+        window.ReactNativeWebView.postMessage('DOMPROBE::' + text);
+      }
+    } catch (e) {}
+  }
+  sample();
+  window.__domProbeTimer = setInterval(sample, 4000);
+})();
+`;
+
 type RemoteShellProps = {
   remoteUrl: string;
   deviceName: string;
@@ -108,6 +165,8 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
   const [canGoBack, setCanGoBack] = useState(false);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
   const [showLoginHint, setShowLoginHint] = useState(false);
+  const [probeEnabled, setProbeEnabled] = useState(false);
+  const [domProbe, setDomProbe] = useState<string | null>(null);
   // 供 onMessage 回调读取最新值（避免闭包过期）。
   const showLoginHintRef = useRef(false);
   // 主 URL origin：用户添加的远控页 origin 即本 WebView 的「家」，
@@ -131,6 +190,17 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
     // 登录在 overlay 完成后重新加载主页面以接管新会话。
     webViewRef.current?.reload();
   }, []);
+
+  // 长按设备名开关探针：开启即时注入当前页面并随后续页面加载保持；关闭时注入
+  // 禁用标志，探针下一跳自我清除。
+  useEffect(() => {
+    if (probeEnabled) {
+      webViewRef.current?.injectJavaScript(DOM_PROBE);
+    } else {
+      webViewRef.current?.injectJavaScript('window.__domProbeDisabled = true;');
+      setDomProbe(null);
+    }
+  }, [probeEnabled]);
 
   const shouldStartLoad = useCallback(
     (request: Pick<WebViewNavigation, 'url'>) => {
@@ -227,12 +297,19 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
           <Text style={styles.exitIcon}>‹</Text>
           <Text style={styles.exitText}>设备</Text>
         </Pressable>
-        <View style={styles.headerIdentity}>
+        <Pressable
+          testID="header-identity"
+          accessibilityRole="button"
+          accessibilityLabel="长按开关 DOM 诊断"
+          onLongPress={() => setProbeEnabled((enabled) => !enabled)}
+          delayLongPress={600}
+          style={styles.headerIdentity}
+        >
           <View style={styles.linkDot} accessibilityLabel="远控链路已建立" />
           <Text style={styles.shellHeaderText} numberOfLines={1}>
             {deviceName}
           </Text>
-        </View>
+        </Pressable>
         <View style={styles.headerActions}>
           <Pressable
             testID="theme-toggle"
@@ -264,6 +341,27 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
         <View testID="login-hint-banner" style={styles.loginHint}>
           <Text style={styles.loginHintText} numberOfLines={2}>
             登录会跳转系统浏览器：请用与电脑端相同的账号完成登录后返回本应用，再点一次登录即可自动接续（第二次无需重复输密码）。
+          </Text>
+        </View>
+      ) : null}
+      {domProbe ? (
+        <View testID="dom-probe-banner" style={styles.probeBanner}>
+          <View style={styles.probeHead}>
+            <Text style={styles.probeTitle}>
+              DOM 诊断{probeEnabled ? '（开）' : '（关，随最后一次数据）'} ▸ 长按顶部设备名开关
+            </Text>
+            <Pressable
+              testID="dom-probe-dismiss"
+              accessibilityRole="button"
+              accessibilityLabel="收起诊断横幅"
+              onPress={() => setDomProbe(null)}
+              hitSlop={8}
+            >
+              <Text style={styles.probeDismiss}>✕</Text>
+            </Pressable>
+          </View>
+          <Text selectable style={styles.probeText}>
+            {domProbe}
           </Text>
         </View>
       ) : null}
@@ -300,12 +398,16 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
         )}
         onShouldStartLoadWithRequest={shouldStartLoad}
         userAgent={WEBVIEW_UA}
-        injectedJavaScriptBeforeContentLoaded={BROWSER_SHIM + READER_TOP_FIX}
+        injectedJavaScriptBeforeContentLoaded={BROWSER_SHIM + READER_TOP_FIX + (probeEnabled ? DOM_PROBE : '')}
         onMessage={(event) => {
           const data = event.nativeEvent.data;
           // 仅在登录页接管：避免旧的待登录请求在正常远控时反复弹窗。
           if (data.startsWith('AUTHORIZE::') && showLoginHintRef.current) {
             openAuthBrowser(data.slice('AUTHORIZE::'.length));
+            return;
+          }
+          if (data.startsWith('DOMPROBE::')) {
+            setDomProbe(data.slice('DOMPROBE::'.length));
           }
         }}
         onOpenWindow={handleOpenWindow}
@@ -400,6 +502,24 @@ const createStyles = ({ colors, type }: Theme) =>
     paddingVertical: 8,
   },
   loginHintText: { ...type.body, fontSize: 12.5, lineHeight: 18 },
+  probeBanner: {
+    backgroundColor: colors.panelDeep,
+    borderBottomColor: colors.hairline,
+    borderBottomWidth: 1,
+    gap: 4,
+    maxHeight: 180,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  probeHead: { alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
+  probeTitle: { color: colors.accentMuted, fontFamily: monoFont, fontSize: 11 },
+  probeDismiss: { color: colors.faint, fontSize: 14, padding: 4 },
+  probeText: {
+    color: colors.dim,
+    fontFamily: monoFont,
+    fontSize: 10,
+    lineHeight: 14,
+  },
   linkDot: {
     backgroundColor: colors.signal,
     borderRadius: 4,

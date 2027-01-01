@@ -12,19 +12,22 @@ jest.mock('expo-keep-awake', () => ({ useKeepAwake: jest.fn() }));
 const mockReload = jest.fn();
 const mockClearCache = jest.fn();
 const mockGoBack = jest.fn();
+const mockInjectJavaScript = jest.fn();
 const mockWebViewImpl: jest.Mock = jest.fn(() => null);
 
 jest.mock('react-native-webview', () => {
   const React = jest.requireActual('react');
   return {
     __esModule: true,
-    // forwardRef 让 mock 能接收 ref 并暴露 reload/goBack，供顶栏刷新与返回键等 imperative 调用断言。
+    // forwardRef 让 mock 能接收 ref 并暴露 reload/goBack/injectJavaScript，供顶栏刷新、
+    // 返回键与诊断探针等 imperative 调用断言。
     default: React.forwardRef(function WebViewMock(props: WebViewProps, ref: React.Ref<unknown>) {
       mockWebViewImpl(props);
       React.useImperativeHandle(ref, () => ({
         reload: mockReload,
         clearCache: mockClearCache,
         goBack: mockGoBack,
+        injectJavaScript: mockInjectJavaScript,
       }));
       return null;
     }),
@@ -66,6 +69,7 @@ beforeEach(() => {
   mockReload.mockClear();
   mockClearCache.mockClear();
   mockGoBack.mockClear();
+  mockInjectJavaScript.mockClear();
 });
 
 describe('RemoteShell', () => {
@@ -268,7 +272,7 @@ describe('RemoteShell', () => {
     openURL.mockRestore();
   });
 
-  it('injects the browser shim and reader top fix', async () => {
+  it('injects the browser shim and reader top fix, keeping the probe dormant by default', async () => {
     await renderShell();
 
     const props = webViewMock.mock.calls[0][0];
@@ -276,8 +280,38 @@ describe('RemoteShell', () => {
     // 阅读页顶部预留压缩：选择器级覆盖 header.preview-head。
     expect(props.injectedJavaScriptBeforeContentLoaded).toContain('header.preview-head');
     expect(props.injectedJavaScriptBeforeContentLoaded).toContain('padding-top:0!important');
-    // 临时 DOM 诊断探针已移除，不再出现在注入脚本中。
+    // 诊断探针默认关闭，长按设备名后才注入。
     expect(props.injectedJavaScriptBeforeContentLoaded).not.toContain('DOMPROBE');
+  });
+
+  it('toggles the DOM probe via a long press on the header identity', async () => {
+    await renderShell();
+
+    expect(screen.queryByTestId('dom-probe-banner')).toBeNull();
+    // 挂载时的关闭分支会注入一次禁用标志（无害），清零后只看开关动作本身。
+    mockInjectJavaScript.mockClear();
+
+    await act(async () => {
+      fireEvent(screen.getByTestId('header-identity'), 'longPress');
+    });
+
+    // 开启：向当前页面即时注入探针，且随后页面加载保持。
+    expect(mockInjectJavaScript).toHaveBeenCalledWith(expect.stringContaining("postMessage('DOMPROBE::'"));
+    const lastCall = webViewMock.mock.calls.at(-1)[0];
+    expect(lastCall.injectedJavaScriptBeforeContentLoaded).toContain("postMessage('DOMPROBE::'");
+
+    await act(async () => {
+      lastCall.onMessage({ nativeEvent: { data: 'DOMPROBE::viewport 375x800' } });
+    });
+    expect(screen.getByTestId('dom-probe-banner')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent(screen.getByTestId('header-identity'), 'longPress');
+    });
+    // 关闭：注入禁用标志，横幅随探针一起清掉。
+    expect(mockInjectJavaScript).toHaveBeenCalledWith('window.__domProbeDisabled = true;');
+    await act(async () => {});
+    expect(screen.queryByTestId('dom-probe-banner')).toBeNull();
   });
 
   it('disables automatic iOS content inset adjustment to avoid a blank strip under the header', async () => {

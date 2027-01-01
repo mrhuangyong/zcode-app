@@ -1,4 +1,4 @@
-import { PermissionsAndroid, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 import {
@@ -24,11 +24,6 @@ jest.mock('expo-file-system/legacy', () => {
 
 jest.mock('expo-intent-launcher', () => ({
   startActivityAsync: jest.fn(async () => ({ resultCode: -1, action: '' })),
-}));
-
-jest.mock('expo-constants', () => ({
-  __esModule: true,
-  default: { expoConfig: { android: { package: 'ai.zcode.remote' } } },
 }));
 
 const fileSystemMock = jest.mocked(FileSystem);
@@ -141,14 +136,10 @@ describe('downloadApk', () => {
 
 describe('installApk', () => {
   const originalPlatformOS = Platform.OS;
-  const REQUEST_INSTALL = 'android.permission.REQUEST_INSTALL_PACKAGES' as never;
-  let checkResult = true;
 
   beforeEach(() => {
     jest.clearAllMocks();
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
-    checkResult = true;
-    jest.spyOn(PermissionsAndroid, 'check').mockImplementation(async () => checkResult);
     (intentLauncherMock.startActivityAsync as jest.Mock).mockImplementation(
       async () => ({ resultCode: -1, action: '' }),
     );
@@ -159,13 +150,15 @@ describe('installApk', () => {
     jest.restoreAllMocks();
   });
 
-  it('launches the installer directly when install is already authorized', async () => {
+  it('launches the installer directly without any JS-side permission pre-check', async () => {
+    // AppOps 型权限的 JS 预检不可靠（v1.0.18 实测已授权仍返回 false），
+    // 授权引导完全交给系统：未授权时 ACTION_VIEW APK 会弹系统自带引导。
     const outcome = await installApk('/mock-cache/zcode-remote-v1.0.2.apk');
 
-    expect(PermissionsAndroid.check).toHaveBeenCalledWith(REQUEST_INSTALL);
     expect(FileSystem.getContentUriAsync).toHaveBeenCalledWith(
       '/mock-cache/zcode-remote-v1.0.2.apk',
     );
+    expect(intentLauncherMock.startActivityAsync).toHaveBeenCalledTimes(1);
     expect(intentLauncherMock.startActivityAsync).toHaveBeenCalledWith(
       'android.intent.action.VIEW',
       {
@@ -177,70 +170,16 @@ describe('installApk', () => {
     expect(outcome).toEqual({ ok: true });
   });
 
-  it('opens the unknown-sources settings, then continues to the installer once granted', async () => {
-    checkResult = false;
-    // 设置页返回后视为已授权
-    jest.spyOn(PermissionsAndroid, 'check').mockImplementationOnce(async () => false);
-    jest.spyOn(PermissionsAndroid, 'check').mockImplementationOnce(async () => true);
-
-    const outcome = await installApk('/mock-cache/a.apk');
-
-    expect(outcome).toEqual({ ok: true });
-    expect(intentLauncherMock.startActivityAsync).toHaveBeenCalledWith(
-      'android.settings.MANAGE_UNKNOWN_APP_SOURCES',
-      { data: 'package:ai.zcode.remote' },
-    );
-    expect(intentLauncherMock.startActivityAsync).toHaveBeenCalledWith(
-      'android.intent.action.VIEW',
-      expect.objectContaining({ type: APK_MIME_TYPE }),
-    );
-  });
-
-  it('reports permission denial without launching the installer when the user declines', async () => {
-    jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(false);
-
-    const outcome = await installApk('/mock-cache/a.apk');
-
-    expect(outcome).toEqual({ ok: false, reason: 'permission-denied' });
-    // 设置页被拉起，但安装器不启动
-    expect(intentLauncherMock.startActivityAsync).toHaveBeenCalledWith(
-      'android.settings.MANAGE_UNKNOWN_APP_SOURCES',
-      { data: 'package:ai.zcode.remote' },
-    );
-    expect(intentLauncherMock.startActivityAsync).not.toHaveBeenCalledWith(
-      'android.intent.action.VIEW',
-      expect.objectContaining({ type: APK_MIME_TYPE }),
-    );
-  });
-
-  it('falls back to the app details page when the unknown-sources screen is unavailable', async () => {
-    jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(false);
+  it('opens the unknown-sources settings as a fallback when the launch throws', async () => {
     const start = intentLauncherMock.startActivityAsync as jest.Mock;
     start.mockImplementationOnce(async () => {
-      throw new Error('Activity not found');
+      throw new Error('Permission Denial');
     });
 
     const outcome = await installApk('/mock-cache/a.apk');
 
-    expect(start).toHaveBeenCalledWith('android.settings.APPLICATION_DETAILS_SETTINGS', {
-      data: 'package:ai.zcode.remote',
-    });
-    // 退回应用详情页后按未授权处理
-    expect(outcome).toEqual({ ok: false, reason: 'permission-denied' });
-  });
-
-  it('surfaces installer launch failures', async () => {
-    const start = intentLauncherMock.startActivityAsync as jest.Mock;
-    start.mockImplementation(async (_action: string) => {
-      if (_action === 'android.intent.action.VIEW') {
-        throw new Error('Activity not found');
-      }
-      return { resultCode: -1, action: '' };
-    });
-
-    const outcome = await installApk('/mock-cache/a.apk');
-
-    expect(outcome).toEqual({ ok: false, reason: 'error', message: 'Activity not found' });
+    expect(outcome).toEqual({ ok: false, reason: 'permission-denied', message: 'Permission Denial' });
+    expect(start).toHaveBeenCalledWith('android.settings.MANAGE_UNKNOWN_APP_SOURCES');
   });
 
   it('refuses to install on non-Android platforms', async () => {

@@ -107,7 +107,7 @@ function UpdateBanner({ release, currentVersion, onDismiss }: UpdateBannerProps)
       // APK 已在本地，保持 ready 阶段：授权后直接再按「立即安装」。
       setUpdateError(
         outcome.reason === 'permission-denied'
-          ? '尚未获得安装授权：请在打开的系统设置中允许本应用「安装未知应用」，然后重试。'
+          ? '系统暂未放行安装：已尝试打开「安装未知应用」设置，允许后返回再按一次「立即安装」。'
           : `无法拉起系统安装器${outcome.message ? `（${outcome.message}）` : ''}，可改用浏览器下载。`,
       );
     }

@@ -1,55 +1,28 @@
-import Constants from 'expo-constants';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as FileSystem from 'expo-file-system/legacy';
-import { PermissionsAndroid, Platform } from 'react-native';
+import { Platform } from 'react-native';
 
 // 应用内 APK 下载与安装（Android）：
 // 下载走 expo-file-system 的 DownloadResumable（带进度、可取消），落在应用缓存目录，
-// 无需任何存储权限；安装前确保「安装未知应用」授权，再用 FileProvider content://
-// URI + ACTION_VIEW 交系统包安装器完成安装。
+// 无需任何存储权限；安装用 FileProvider content:// URI + ACTION_VIEW 交系统包安装器。
 
 export const APK_MIME_TYPE = 'application/vnd.android.package-archive';
 // android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION：临时授权目标应用读取 APK。
 const FLAG_GRANT_READ_URI_PERMISSION = 1;
 const ACTION_VIEW = 'android.intent.action.VIEW';
-
-// REQUEST_INSTALL_PACKAGES 是 AppOps 型权限（Android 8+ 的「安装未知应用」开关）：
-// - RN 0.86 的 PermissionsAndroid.PERMISSIONS 硬编码常量表不含它，request() 传常量表
-//   取值会是 undefined，原生层非空校验直接抛异常（v1.0.17 实测）；
-// - 标准运行时权限对话框对它也不适用，授权必须经系统设置页完成；
-// - check() 只把字符串透传原生层，字面量即可用，返回值反映该开关状态。
-const REQUEST_INSTALL_PERMISSION = 'android.permission.REQUEST_INSTALL_PACKAGES';
 const ACTION_MANAGE_UNKNOWN_APP_SOURCES = 'android.settings.MANAGE_UNKNOWN_APP_SOURCES';
-const ACTION_APPLICATION_DETAILS_SETTINGS = 'android.settings.APPLICATION_DETAILS_SETTINGS';
 
-type InstallPermission = Parameters<typeof PermissionsAndroid.check>[0];
-
-async function isInstallAuthorized(): Promise<boolean> {
+// 「安装未知应用」授权完全交给系统：未授权时 ACTION_VIEW APK 会触发系统自带的
+// 授权引导（新版 Android 是内联弹窗，允许后直接继续安装；旧版 ROM 跳设置页，
+// 返回后重按一次「立即安装」即可）。
+// 不做 JS 侧预检：REQUEST_INSTALL_PACKAGES 是 AppOps 型权限，RN 的
+// PermissionsAndroid.check 对它不可靠（v1.0.18 实测：用户已开启开关仍返回 false，
+// 导致每次都误报未授权），request() 更是因常量表缺项直接空指针崩溃。
+async function openInstallPermissionSettings(): Promise<void> {
   try {
-    return await PermissionsAndroid.check(
-      REQUEST_INSTALL_PERMISSION as InstallPermission,
-    );
+    await IntentLauncher.startActivityAsync(ACTION_MANAGE_UNKNOWN_APP_SOURCES);
   } catch {
-    return false;
-  }
-}
-
-// 拉起「安装未知应用」设置页（package: data 定位到本应用开关）；
-// 部分定制系统（MIUI 早期版本等）不响应时退回应用详情页。
-async function openInstallPermissionSettings(): Promise<boolean> {
-  const pkg = Constants.expoConfig?.android?.package;
-  const data = pkg ? { data: `package:${pkg}` } : {};
-
-  try {
-    await IntentLauncher.startActivityAsync(ACTION_MANAGE_UNKNOWN_APP_SOURCES, data);
-    return true;
-  } catch {
-    try {
-      await IntentLauncher.startActivityAsync(ACTION_APPLICATION_DETAILS_SETTINGS, data);
-      return true;
-    } catch {
-      return false;
-    }
+    // 设置页拉起失败时不再兜底，由错误提示引导用户到系统设置手动开启。
   }
 }
 
@@ -165,24 +138,6 @@ export async function installApk(fileUri: string): Promise<InstallOutcome> {
   }
 
   try {
-    // 未授权时拉起系统设置页：用户开启后返回，复查通过直接继续安装，
-    // 不需要再点一次；仍拒绝则明确报告。
-    if (!(await isInstallAuthorized())) {
-      const opened = await openInstallPermissionSettings();
-
-      if (!opened) {
-        return {
-          ok: false,
-          reason: 'permission-denied',
-          message: '无法打开「安装未知应用」设置页',
-        };
-      }
-
-      if (!(await isInstallAuthorized())) {
-        return { ok: false, reason: 'permission-denied' };
-      }
-    }
-
     const contentUri = await FileSystem.getContentUriAsync(fileUri);
     await IntentLauncher.startActivityAsync(ACTION_VIEW, {
       data: contentUri,
@@ -191,9 +146,12 @@ export async function installApk(fileUri: string): Promise<InstallOutcome> {
     });
     return { ok: true };
   } catch (error) {
+    // 少数 ROM 未授权时不弹系统引导而是直接抛错：拉起设置页兜底，
+    // 用户开启后重按一次「立即安装」。
+    void openInstallPermissionSettings();
     return {
       ok: false,
-      reason: 'error',
+      reason: 'permission-denied',
       message: error instanceof Error ? error.message : undefined,
     };
   }

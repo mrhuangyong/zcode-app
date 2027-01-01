@@ -1,23 +1,57 @@
+import Constants from 'expo-constants';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as FileSystem from 'expo-file-system/legacy';
 import { PermissionsAndroid, Platform } from 'react-native';
 
 // 应用内 APK 下载与安装（Android）：
 // 下载走 expo-file-system 的 DownloadResumable（带进度、可取消），落在应用缓存目录，
-// 无需任何存储权限；安装先经 PermissionsAndroid 申请「安装未知应用」授权
-// （Android 8+ 的 REQUEST_INSTALL_PACKAGES 特殊处理会拉起系统设置页），
-// 再用 FileProvider content:// URI + ACTION_VIEW 交系统包安装器完成安装。
+// 无需任何存储权限；安装前确保「安装未知应用」授权，再用 FileProvider content://
+// URI + ACTION_VIEW 交系统包安装器完成安装。
 
 export const APK_MIME_TYPE = 'application/vnd.android.package-archive';
 // android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION：临时授权目标应用读取 APK。
 const FLAG_GRANT_READ_URI_PERMISSION = 1;
 const ACTION_VIEW = 'android.intent.action.VIEW';
 
-// RN 0.86 的类型定义没收录 Android 运行时确实存在的 REQUEST_INSTALL_PACKAGES
-// （PermissionsAndroid.js Android 分支），经映射表取用。
-type AndroidPermission = Parameters<typeof PermissionsAndroid.request>[0];
-const REQUEST_INSTALL_PERMISSION = (PermissionsAndroid.PERMISSIONS as Record<string, AndroidPermission>)
-  .REQUEST_INSTALL_PACKAGES;
+// REQUEST_INSTALL_PACKAGES 是 AppOps 型权限（Android 8+ 的「安装未知应用」开关）：
+// - RN 0.86 的 PermissionsAndroid.PERMISSIONS 硬编码常量表不含它，request() 传常量表
+//   取值会是 undefined，原生层非空校验直接抛异常（v1.0.17 实测）；
+// - 标准运行时权限对话框对它也不适用，授权必须经系统设置页完成；
+// - check() 只把字符串透传原生层，字面量即可用，返回值反映该开关状态。
+const REQUEST_INSTALL_PERMISSION = 'android.permission.REQUEST_INSTALL_PACKAGES';
+const ACTION_MANAGE_UNKNOWN_APP_SOURCES = 'android.settings.MANAGE_UNKNOWN_APP_SOURCES';
+const ACTION_APPLICATION_DETAILS_SETTINGS = 'android.settings.APPLICATION_DETAILS_SETTINGS';
+
+type InstallPermission = Parameters<typeof PermissionsAndroid.check>[0];
+
+async function isInstallAuthorized(): Promise<boolean> {
+  try {
+    return await PermissionsAndroid.check(
+      REQUEST_INSTALL_PERMISSION as InstallPermission,
+    );
+  } catch {
+    return false;
+  }
+}
+
+// 拉起「安装未知应用」设置页（package: data 定位到本应用开关）；
+// 部分定制系统（MIUI 早期版本等）不响应时退回应用详情页。
+async function openInstallPermissionSettings(): Promise<boolean> {
+  const pkg = Constants.expoConfig?.android?.package;
+  const data = pkg ? { data: `package:${pkg}` } : {};
+
+  try {
+    await IntentLauncher.startActivityAsync(ACTION_MANAGE_UNKNOWN_APP_SOURCES, data);
+    return true;
+  } catch {
+    try {
+      await IntentLauncher.startActivityAsync(ACTION_APPLICATION_DETAILS_SETTINGS, data);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
 
 export type DownloadProgress = {
   receivedBytes: number;
@@ -131,12 +165,22 @@ export async function installApk(fileUri: string): Promise<InstallOutcome> {
   }
 
   try {
-    // REQUEST_INSTALL_PACKAGES：Android 8+ 系统会跳转「安装未知应用」授权页，
-    // 用户开启后返回，request 以 granted/denied 结束。
-    const granted = await PermissionsAndroid.request(REQUEST_INSTALL_PERMISSION);
+    // 未授权时拉起系统设置页：用户开启后返回，复查通过直接继续安装，
+    // 不需要再点一次；仍拒绝则明确报告。
+    if (!(await isInstallAuthorized())) {
+      const opened = await openInstallPermissionSettings();
 
-    if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-      return { ok: false, reason: 'permission-denied' };
+      if (!opened) {
+        return {
+          ok: false,
+          reason: 'permission-denied',
+          message: '无法打开「安装未知应用」设置页',
+        };
+      }
+
+      if (!(await isInstallAuthorized())) {
+        return { ok: false, reason: 'permission-denied' };
+      }
     }
 
     const contentUri = await FileSystem.getContentUriAsync(fileUri);

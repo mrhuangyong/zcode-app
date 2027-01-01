@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   BackHandler,
+  Clipboard,
   Linking,
   Platform,
   Pressable,
@@ -128,50 +129,49 @@ const DOM_PROBE = `
         var cs = getComputedStyle(el);
         lines.push(sel + ' pt=' + cs.paddingTop + ' mt=' + cs.marginTop + ' top=' + Math.round(el.getBoundingClientRect().top));
       });
-      // 顶部空隙归因：从页面最上方可见内容沿 DOM 向上回溯，逐层报告祖先链的
-      // 盒模型与前置兄弟，直接指出是哪一层的 padding/margin/占位子项制造了空隙。
-      // 完整类名（不截断）+ 内联 style + data 属性，便于书写精确的覆盖选择器。
+      // 顶部空隙归因：定位到「顶部第一条扁条」元素（页面自带顶栏/预留带），
+      // 报告它自身 + 全部子元素的盒模型与可见性，再沿 DOM 向上回溯祖先链。
+      // 完整类名（不截断）+ 内联 style，便于书写精确的覆盖选择器。
       try {
-        var first = document.elementFromPoint(w / 2, 1);
-        // 跳过本身就是全屏容器的元素，定位到第一个真正有内容的头部块。
-        var node = first;
-        for (var hop = 0; hop < 40 && node; hop++) {
-          var nr = node.getBoundingClientRect();
-          if (nr.top > 4 && nr.height < window.innerHeight * 0.9) break;
-          node = node.parentElement;
+        var probe = '';
+        function desc(el) {
+          var cs = getComputedStyle(el);
+          var r = el.getBoundingClientRect();
+          return '<' + el.tagName.toLowerCase() + '> .' + (typeof el.className === 'string' ? el.className : '').split(/\\s+/).join('.') +
+            ' top=' + Math.round(r.top) + ' h=' + Math.round(r.height) + ' w=' + Math.round(r.width) +
+            ' pt=' + cs.paddingTop + ' mt=' + cs.marginTop + ' pos=' + cs.position +
+            ' vis=' + cs.visibility + ' op=' + cs.opacity + ' disp=' + cs.display + ' z=' + cs.zIndex +
+            ' bg=' + cs.backgroundColor + ' jc=' + cs.justifyContent +
+            (el.getAttribute('style') ? ' style="' + el.getAttribute('style').slice(0, 140) + '"' : '');
         }
-        if (!node) node = first;
-        var chain = [];
-        var cur = node;
-        for (var i = 0; i < 12 && cur && cur !== document.body; i++) {
-          var ccs = getComputedStyle(cur);
-          var cr = cur.getBoundingClientRect();
-          chain.push('<' + cur.tagName.toLowerCase() + '> .' + (typeof cur.className === 'string' ? cur.className : '').split(/\\s+/).join('.') +
-            ' top=' + Math.round(cr.top) + ' h=' + Math.round(cr.height) +
-            ' pt=' + ccs.paddingTop + ' mt=' + ccs.marginTop + ' pos=' + ccs.position + ' top:' + ccs.top +
-            ' disp=' + ccs.display + ' jc=' + ccs.justifyContent + ' ai=' + ccs.alignItems +
-            (cur.getAttribute('style') ? ' style="' + cur.getAttribute('style').slice(0, 120) + '"' : ''));
-          // 该层的前置兄弟（占位元素/隐藏工具栏常在此）
-          var prev = cur.previousElementSibling;
-          if (prev) {
-            var pcs = getComputedStyle(prev);
-            var pr = prev.getBoundingClientRect();
-            chain.push('  ^prev <' + prev.tagName.toLowerCase() + '> .' + (typeof prev.className === 'string' ? prev.className : '').split(/\\s+/).join('.') +
-              ' top=' + Math.round(pr.top) + ' h=' + Math.round(pr.height) + ' vis=' + pcs.visibility + ' disp=' + pcs.display + ' op=' + pcs.opacity);
-          }
-          // 父层的第一个子项（空隙常是父层里排在头部前面的占位子项）
-          if (i === 0 && cur.parentElement && cur.parentElement.firstElementChild && cur.parentElement.firstElementChild !== cur) {
-            var fc = cur.parentElement.firstElementChild;
-            var fcs = getComputedStyle(fc);
-            var fr = fc.getBoundingClientRect();
-            chain.push('  ^firstchild <' + fc.tagName.toLowerCase() + '> .' + (typeof fc.className === 'string' ? fc.className : '').split(/\\s+/).join('.') +
-              ' top=' + Math.round(fr.top) + ' h=' + Math.round(fr.height) + ' vis=' + fcs.visibility + ' disp=' + fcs.display);
-          }
+        // 顶部扁条：贴顶（top≈0）且高度 < 25% 视口的元素，取其中最深的那个
+        var bar = null;
+        var cand = document.elementFromPoint(w / 2, 1);
+        while (cand && cand !== document.body) {
+          var crr = cand.getBoundingClientRect();
+          if (crr.top <= 4 && crr.height > 0 && crr.height < window.innerHeight * 0.25) bar = cand;
+          cand = cand.parentElement;
+        }
+        if (bar) {
+          probe += '== TOPBAR ==\n' + desc(bar) + '\n';
+          var bk = bar.children;
+          for (var k = 0; k < bk.length && k < 10; k++) probe += '  kid ' + desc(bk[k]) + '\n';
+          probe += '  kids=' + bk.length + ' text="' + (bar.textContent || '').replace(/\\s+/g, ' ').slice(0, 80) + '"\n';
+          probe += '  html=' + bar.outerHTML.replace(/\\s+/g, ' ').slice(0, 900) + '\n';
+        } else {
+          probe += '== TOPBAR == none at y=1\n';
+        }
+        // 扁条下方第一块内容的祖先链，确认空隙是否还来自其他层
+        var below = document.elementFromPoint(w / 2, (bar ? bar.getBoundingClientRect().height : 0) + 8);
+        probe += '== BELOW ==\n' + (below ? desc(below) : 'null') + '\n';
+        var cur = below;
+        for (var i = 0; i < 8 && cur && cur !== document.body; i++) {
+          probe += '  up ' + desc(cur) + '\n';
           cur = cur.parentElement;
         }
         lines.push('-- gap trace --');
-        for (var c = 0; c < chain.length && c < 16; c++) lines.push(chain[c]);
-      } catch (e2) {}
+        lines.push(probe.trim());
+      } catch (e2) { lines.push('trace-err ' + (e2 && e2.message)); }
       var hdr = document.querySelector('header.preview-head');
       if (hdr) {
         var hcs = getComputedStyle(hdr);
@@ -398,18 +398,29 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
       {domProbe ? (
         <View testID="dom-probe-banner" style={styles.probeBanner}>
           <View style={styles.probeHead}>
-            <Text style={styles.probeTitle}>
+            <Text style={styles.probeTitle} numberOfLines={1}>
               DOM 诊断{probeEnabled ? '（开）' : '（关，随最后一次数据）'} ▸ 长按顶部设备名开关
             </Text>
-            <Pressable
-              testID="dom-probe-dismiss"
-              accessibilityRole="button"
-              accessibilityLabel="收起诊断横幅"
-              onPress={() => setDomProbe(null)}
-              hitSlop={8}
-            >
-              <Text style={styles.probeDismiss}>✕</Text>
-            </Pressable>
+            <View style={styles.probeHeadActions}>
+              <Pressable
+                testID="dom-probe-copy"
+                accessibilityRole="button"
+                accessibilityLabel="复制诊断数据"
+                onPress={() => Clipboard.setString(domProbe)}
+                hitSlop={8}
+              >
+                <Text style={styles.probeAction}>复制</Text>
+              </Pressable>
+              <Pressable
+                testID="dom-probe-dismiss"
+                accessibilityRole="button"
+                accessibilityLabel="收起诊断横幅"
+                onPress={() => setDomProbe(null)}
+                hitSlop={8}
+              >
+                <Text style={styles.probeDismiss}>✕</Text>
+              </Pressable>
+            </View>
           </View>
           <ScrollView style={styles.probeScroll} nestedScrollEnabled>
             <Text selectable style={styles.probeText}>
@@ -565,6 +576,8 @@ const createStyles = ({ colors, type }: Theme) =>
     paddingVertical: 6,
   },
   probeHead: { alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
+  probeHeadActions: { alignItems: 'center', flexDirection: 'row', gap: 10 },
+  probeAction: { color: colors.accentMuted, fontSize: 12, fontWeight: '600' },
   probeTitle: { color: colors.accentMuted, fontFamily: monoFont, fontSize: 11 },
   probeDismiss: { color: colors.faint, fontSize: 14, padding: 4 },
   probeScroll: { flexShrink: 1 },

@@ -112,6 +112,18 @@ const DOM_PROBE = `
         lines.push('body>' + e.tagName.toLowerCase() + cls(e) + ' top=' + Math.round(r.top) + ' h=' + Math.round(r.height));
       }
       var text = lines.join('\\n');
+      var hdr = document.querySelector('header.preview-head');
+      if (hdr) {
+        var cs = getComputedStyle(hdr);
+        lines.push('preview-head pt=' + cs.paddingTop + ' mt=' + cs.marginTop + ' h=' + Math.round(hdr.getBoundingClientRect().height) + ' minH=' + cs.minHeight + ' disp=' + cs.display + ' justify=' + cs.justifyContent);
+        var hk = hdr.children;
+        for (var k = 0; k < hk.length && k < 6; k++) {
+          var ke = hk[k];
+          var kr = ke.getBoundingClientRect();
+          var kcs = getComputedStyle(ke);
+          lines.push(' hdr>' + ke.tagName.toLowerCase() + cls(ke) + ' top=' + Math.round(kr.top) + ' h=' + Math.round(kr.height) + ' vis=' + kcs.visibility + ' disp=' + kcs.display + ' mt=' + kcs.marginTop);
+        }
+      }
       if (text !== last) {
         last = text;
         window.ReactNativeWebView.postMessage('DOMPROBE::' + text);
@@ -120,6 +132,22 @@ const DOM_PROBE = `
   }
   setTimeout(sample, 2500);
   setInterval(sample, 4000);
+})();
+`;
+
+// 文件阅读页（header.preview-head）在 WebView 内自带 ~54px 顶部预留（padding-top
+// 或固定高度底对齐布局，为浏览器/桌面端设计）。应用壳已有自己的顶栏，这份预留
+// 在页面上方形成一大段空白（小米设备 DOM 探针实测：header 内部 strong 标题前
+// 空置 0~54px）。选择器级 CSS 覆盖压缩它；页面改版后选择器失效则自动无副作用。
+const READER_TOP_FIX = `
+(function() {
+  var style = document.createElement('style');
+  style.textContent =
+    'header.preview-head{height:auto!important;min-height:0!important;padding-top:0!important;justify-content:flex-start!important}' +
+    'header.preview-head>:empty{display:none!important}' +
+    'header.preview-head>.invisible{display:none!important}' +
+    'header.preview-head>:first-child{margin-top:0!important}';
+  (document.head || document.documentElement).appendChild(style);
 })();
 `;
 
@@ -350,7 +378,7 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
         )}
         onShouldStartLoadWithRequest={shouldStartLoad}
         userAgent={WEBVIEW_UA}
-        injectedJavaScriptBeforeContentLoaded={BROWSER_SHIM + DOM_PROBE}
+        injectedJavaScriptBeforeContentLoaded={BROWSER_SHIM + READER_TOP_FIX + DOM_PROBE}
         onMessage={(event) => {
           const data = event.nativeEvent.data;
           // 仅在登录页接管：避免旧的待登录请求在正常远控时反复弹窗。

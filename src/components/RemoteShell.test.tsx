@@ -268,12 +268,15 @@ describe('RemoteShell', () => {
     openURL.mockRestore();
   });
 
-  it('injects the temporary DOM probe alongside the browser shim', async () => {
+  it('injects the browser shim, reader top fix and DOM probe', async () => {
     await renderShell();
 
     const props = webViewMock.mock.calls[0][0];
     expect(props.injectedJavaScriptBeforeContentLoaded).toContain('oauth_pending_logins');
     expect(props.injectedJavaScriptBeforeContentLoaded).toContain("postMessage('DOMPROBE::'");
+    // 阅读页顶部预留压缩：选择器级覆盖 header.preview-head。
+    expect(props.injectedJavaScriptBeforeContentLoaded).toContain('header.preview-head');
+    expect(props.injectedJavaScriptBeforeContentLoaded).toContain('padding-top:0!important');
   });
 
   it('shows the DOM probe banner when the page posts probe data', async () => {

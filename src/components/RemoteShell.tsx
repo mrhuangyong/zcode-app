@@ -198,8 +198,14 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
       webViewRef.current?.injectJavaScript(DOM_PROBE);
     } else {
       webViewRef.current?.injectJavaScript('window.__domProbeDisabled = true;');
+    }
+  }, [probeEnabled]);
+
+  const toggleProbe = useCallback(() => {
+    if (probeEnabled) {
       setDomProbe(null);
     }
+    setProbeEnabled(!probeEnabled);
   }, [probeEnabled]);
 
   const shouldStartLoad = useCallback(
@@ -301,7 +307,7 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
           testID="header-identity"
           accessibilityRole="button"
           accessibilityLabel="长按开关 DOM 诊断"
-          onLongPress={() => setProbeEnabled((enabled) => !enabled)}
+          onLongPress={toggleProbe}
           delayLongPress={600}
           style={styles.headerIdentity}
         >

@@ -268,32 +268,16 @@ describe('RemoteShell', () => {
     openURL.mockRestore();
   });
 
-  it('injects the browser shim, reader top fix and DOM probe', async () => {
+  it('injects the browser shim and reader top fix', async () => {
     await renderShell();
 
     const props = webViewMock.mock.calls[0][0];
     expect(props.injectedJavaScriptBeforeContentLoaded).toContain('oauth_pending_logins');
-    expect(props.injectedJavaScriptBeforeContentLoaded).toContain("postMessage('DOMPROBE::'");
     // 阅读页顶部预留压缩：选择器级覆盖 header.preview-head。
     expect(props.injectedJavaScriptBeforeContentLoaded).toContain('header.preview-head');
     expect(props.injectedJavaScriptBeforeContentLoaded).toContain('padding-top:0!important');
-  });
-
-  it('shows the DOM probe banner when the page posts probe data', async () => {
-    await renderShell();
-
-    const props = webViewMock.mock.calls[0][0];
-    await act(async () => {
-      props.onMessage({ nativeEvent: { data: 'DOMPROBE::viewport 393x800\ndiv.top=64' } });
-    });
-
-    expect(screen.getByTestId('dom-probe-banner')).toBeTruthy();
-    expect(screen.getByText(/viewport 393x800/)).toBeTruthy();
-
-    await act(async () => {
-      fireEvent.press(screen.getByTestId('dom-probe-dismiss'));
-    });
-    expect(screen.queryByTestId('dom-probe-banner')).toBeNull();
+    // 临时 DOM 诊断探针已移除，不再出现在注入脚本中。
+    expect(props.injectedJavaScriptBeforeContentLoaded).not.toContain('DOMPROBE');
   });
 
   it('disables automatic iOS content inset adjustment to avoid a blank strip under the header', async () => {

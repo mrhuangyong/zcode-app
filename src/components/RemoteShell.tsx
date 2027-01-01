@@ -14,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import WebView, { type WebViewNavigation } from 'react-native-webview';
 import { resolveIntentTargetUrl, resolveNavigationTarget } from '../lib/navigation';
 import { isHomeOrigin } from '../lib/remote-url';
-import { useTheme, monoFont, type Theme } from '../lib/theme';
+import { useTheme, type Theme } from '../lib/theme';
 import AuthBrowserModal from './AuthBrowserModal';
 import ErrorScreen from './ErrorScreen';
 
@@ -77,64 +77,6 @@ const BROWSER_SHIM = `
 })();
 `;
 
-// 临时 DOM 诊断探针：WebView 内页面顶部出现一大段空白（小米设备实测），
-// 阅读器 UI 为服务端运行时下发、静态资源中不存在，无法离线定位元素。
-// 探针周期采样页面顶部 250px 区域的元素结构与盒模型，经 postMessage 回传，
-// 在应用内横幅展示，截图回来即可确定需要注入覆盖的 selector。拿到结论后整体移除。
-const DOM_PROBE = `
-(function() {
-  var last = '';
-  function cls(el) {
-    var c = typeof el.className === 'string' ? el.className.split(/\\s+/).slice(0, 5).join('.') : '';
-    return c ? '.' + c : '';
-  }
-  function sample() {
-    try {
-      if (!window.ReactNativeWebView) return;
-      var w = window.innerWidth;
-      var lines = ['viewport ' + w + 'x' + window.innerHeight + ' dpr=' + window.devicePixelRatio];
-      for (var y = 10; y <= 250; y += 30) {
-        var el = document.elementFromPoint(w / 2, y);
-        if (!el) { lines.push('y=' + y + ' null'); continue; }
-        var r = el.getBoundingClientRect();
-        lines.push('y=' + y + ' <' + el.tagName.toLowerCase() + cls(el) + '> top=' + Math.round(r.top) + ' h=' + Math.round(r.height));
-      }
-      ['html', 'body', '#root'].forEach(function(sel) {
-        var el = document.querySelector(sel);
-        if (!el) return;
-        var cs = getComputedStyle(el);
-        lines.push(sel + ' pt=' + cs.paddingTop + ' mt=' + cs.marginTop + ' top=' + Math.round(el.getBoundingClientRect().top));
-      });
-      var kids = document.body ? document.body.children : [];
-      for (var i = 0; i < kids.length && i < 6; i++) {
-        var e = kids[i];
-        var r = e.getBoundingClientRect();
-        lines.push('body>' + e.tagName.toLowerCase() + cls(e) + ' top=' + Math.round(r.top) + ' h=' + Math.round(r.height));
-      }
-      var text = lines.join('\\n');
-      var hdr = document.querySelector('header.preview-head');
-      if (hdr) {
-        var cs = getComputedStyle(hdr);
-        lines.push('preview-head pt=' + cs.paddingTop + ' mt=' + cs.marginTop + ' h=' + Math.round(hdr.getBoundingClientRect().height) + ' minH=' + cs.minHeight + ' disp=' + cs.display + ' justify=' + cs.justifyContent);
-        var hk = hdr.children;
-        for (var k = 0; k < hk.length && k < 6; k++) {
-          var ke = hk[k];
-          var kr = ke.getBoundingClientRect();
-          var kcs = getComputedStyle(ke);
-          lines.push(' hdr>' + ke.tagName.toLowerCase() + cls(ke) + ' top=' + Math.round(kr.top) + ' h=' + Math.round(kr.height) + ' vis=' + kcs.visibility + ' disp=' + kcs.display + ' mt=' + kcs.marginTop);
-        }
-      }
-      if (text !== last) {
-        last = text;
-        window.ReactNativeWebView.postMessage('DOMPROBE::' + text);
-      }
-    } catch (e) {}
-  }
-  setTimeout(sample, 2500);
-  setInterval(sample, 4000);
-})();
-`;
-
 // 文件阅读页（header.preview-head）在 WebView 内自带 ~54px 顶部预留（padding-top
 // 或固定高度底对齐布局，为浏览器/桌面端设计）。应用壳已有自己的顶栏，这份预留
 // 在页面上方形成一大段空白（小米设备 DOM 探针实测：header 内部 strong 标题前
@@ -166,7 +108,6 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
   const [canGoBack, setCanGoBack] = useState(false);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
   const [showLoginHint, setShowLoginHint] = useState(false);
-  const [domProbe, setDomProbe] = useState<string | null>(null);
   // 供 onMessage 回调读取最新值（避免闭包过期）。
   const showLoginHintRef = useRef(false);
   // 主 URL origin：用户添加的远控页 origin 即本 WebView 的「家」，
@@ -326,25 +267,6 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
           </Text>
         </View>
       ) : null}
-      {domProbe ? (
-        <View testID="dom-probe-banner" style={styles.probeBanner}>
-          <View style={styles.probeHead}>
-            <Text style={styles.probeTitle}>DOM 诊断 ▸ 截图后可长按选中复制发回</Text>
-            <Pressable
-              testID="dom-probe-dismiss"
-              accessibilityRole="button"
-              accessibilityLabel="关闭诊断横幅"
-              onPress={() => setDomProbe(null)}
-              hitSlop={8}
-            >
-              <Text style={styles.probeDismiss}>✕</Text>
-            </Pressable>
-          </View>
-          <Text selectable style={styles.probeText}>
-            {domProbe}
-          </Text>
-        </View>
-      ) : null}
       <WebView
         ref={webViewRef}
         source={{ uri: sourceUri }}
@@ -378,16 +300,12 @@ export default function RemoteShell({ remoteUrl, deviceName, onExit }: RemoteShe
         )}
         onShouldStartLoadWithRequest={shouldStartLoad}
         userAgent={WEBVIEW_UA}
-        injectedJavaScriptBeforeContentLoaded={BROWSER_SHIM + READER_TOP_FIX + DOM_PROBE}
+        injectedJavaScriptBeforeContentLoaded={BROWSER_SHIM + READER_TOP_FIX}
         onMessage={(event) => {
           const data = event.nativeEvent.data;
           // 仅在登录页接管：避免旧的待登录请求在正常远控时反复弹窗。
           if (data.startsWith('AUTHORIZE::') && showLoginHintRef.current) {
             openAuthBrowser(data.slice('AUTHORIZE::'.length));
-            return;
-          }
-          if (data.startsWith('DOMPROBE::')) {
-            setDomProbe(data.slice('DOMPROBE::'.length));
           }
         }}
         onOpenWindow={handleOpenWindow}
@@ -482,24 +400,6 @@ const createStyles = ({ colors, type }: Theme) =>
     paddingVertical: 8,
   },
   loginHintText: { ...type.body, fontSize: 12.5, lineHeight: 18 },
-  probeBanner: {
-    backgroundColor: colors.panelDeep,
-    borderBottomColor: colors.hairline,
-    borderBottomWidth: 1,
-    gap: 4,
-    maxHeight: 180,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  probeHead: { alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
-  probeTitle: { color: colors.accentMuted, fontFamily: monoFont, fontSize: 11 },
-  probeDismiss: { color: colors.faint, fontSize: 14, padding: 4 },
-  probeText: {
-    color: colors.dim,
-    fontFamily: monoFont,
-    fontSize: 10,
-    lineHeight: 14,
-  },
   linkDot: {
     backgroundColor: colors.signal,
     borderRadius: 4,

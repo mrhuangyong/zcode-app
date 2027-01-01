@@ -44,7 +44,7 @@ npm run android:release  # Android release APK
 - 终端等宽字体（iOS Menlo / 其他 monospace）用于状态读出、眉题与链接预览等"仪器读数"文案；用户引导文案保持中文无衬线。
 - 交互元素提供 `testID` 与 `accessibilityLabel`（现有测试依赖）。
 - Android 返回键优先 `webView.goBack()`；无可回退历史（含站内返回到远控首页）时回到设备列表（`onExit`），不退出应用（`RemoteShell` 中 BackHandler）。
-- WebView 注入脚本（`injectedJavaScriptBeforeContentLoaded`）按序拼接三段：`BROWSER_SHIM`（OAuth 登录垫片，勿回退）、`READER_TOP_FIX`（压缩远控文件阅读页 `header.preview-head` 自带的 ~54px 顶部预留——应用壳已有顶栏，页面这份为浏览器设计的预留会形成大段空白；选择器级覆盖，页面改版失效即无副作用）、`DOM_PROBE`（临时诊断探针，修复确认后整体移除）。
+- WebView 注入脚本（`injectedJavaScriptBeforeContentLoaded`）按序拼接两段：`BROWSER_SHIM`（OAuth 登录垫片，勿回退）、`READER_TOP_FIX`（压缩远控文件阅读页 `header.preview-head` 自带的 ~54px 顶部预留——应用壳已有顶栏，页面这份为浏览器设计的预留会形成大段空白；小米设备 DOM 探针实测确认后注入，选择器级覆盖，页面改版失效即无副作用）。
 
 ## 本机环境注意
 

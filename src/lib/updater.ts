@@ -16,6 +16,13 @@ export type UpdateCheckResult = {
   currentVersion: string;
 } & ({ available: false } | { available: true; release: RemoteRelease });
 
+// 手动检查的瞬时反馈：启动时的静默检查只关心 available，手动检查则需要
+// 把「已是最新」和「检查失败」也告诉用户。
+export type ManualUpdateCheck =
+  | { kind: 'available'; version: string }
+  | { kind: 'current' }
+  | { kind: 'failed' };
+
 type GithubReleasePayload = {
   tag_name?: unknown;
   body?: unknown;

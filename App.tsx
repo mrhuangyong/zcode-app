@@ -22,7 +22,7 @@ import {
 } from './src/lib/secure-remote-store';
 import { ThemeProvider, useTheme, monoFont, type Theme, type ThemeMode } from './src/lib/theme';
 import { loadThemePreference, saveThemePreference } from './src/lib/theme-preferences';
-import { checkForUpdate, type UpdateCheckResult } from './src/lib/updater';
+import { checkForUpdate, type ManualUpdateCheck, type UpdateCheckResult } from './src/lib/updater';
 
 const initialSafeAreaMetrics = {
   frame: { x: 0, y: 0, width: 0, height: 0 },
@@ -36,6 +36,9 @@ export default function App() {
   const [webViewSession, setWebViewSession] = useState(0);
   const [scannerVisible, setScannerVisible] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  // 手动检查的瞬时结果（与启动时的静默检查区分）：null 表示没有进行中的提示。
+  const [manualCheck, setManualCheck] = useState<ManualUpdateCheck | null>(null);
+  const [checking, setChecking] = useState(false);
   // null = 用户未手动选择过，跟随系统配色。
   const [themePref, setThemePref] = useState<ThemeMode | null>(null);
   const systemScheme = useColorScheme();
@@ -63,6 +66,33 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  // 手动检查：与启动时的静默检查相反，无论结果如何都给出反馈——
+  // 包括「已是最新」和「检查失败」，这两种情况在启动时是被吞掉的。
+  const checkUpdates = useCallback(async () => {
+    if (checking) {
+      return;
+    }
+
+    setChecking(true);
+    setManualCheck(null);
+    const result = await checkForUpdate();
+    setChecking(false);
+
+    if (!result) {
+      setManualCheck({ kind: 'failed' });
+      return;
+    }
+
+    if (result.available) {
+      setUpdateInfo(result);
+      setManualCheck({ kind: 'available', version: result.release.version });
+    } else {
+      // 已是最新：顺手清掉可能残留的旧提示（比如刚安装完更新）。
+      setUpdateInfo(null);
+      setManualCheck({ kind: 'current' });
+    }
+  }, [checking]);
 
   const connect = useCallback(async (url: string) => {
     const device = await upsertDevice(url);
@@ -173,6 +203,10 @@ export default function App() {
               activeDeviceId={null}
               update={updateInfo}
               onUpdateDismissed={() => setUpdateInfo(null)}
+              onCheckUpdates={checkUpdates}
+              checkingUpdates={checking}
+              manualCheck={manualCheck}
+              onManualCheckDismissed={() => setManualCheck(null)}
               onConnect={connect}
               onRenameDevice={handleRenameDevice}
               onDeleteDevice={handleDeleteDevice}

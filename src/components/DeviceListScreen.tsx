@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Linking,
   Modal,
   Platform,
@@ -21,17 +22,27 @@ import {
 import { normalizeRemoteUrl, redactRemoteUrl } from '../lib/remote-url';
 import type { RemoteDevice } from '../lib/secure-remote-store';
 import { useTheme, monoFont, type Theme } from '../lib/theme';
-import type { RemoteRelease, UpdateCheckResult } from '../lib/updater';
+import type { ManualUpdateCheck, RemoteRelease, UpdateCheckResult } from '../lib/updater';
 
 type DeviceListScreenProps = {
   devices: RemoteDevice[];
   activeDeviceId: string | null;
   update: UpdateCheckResult | null;
   onUpdateDismissed: () => void;
+  onCheckUpdates: () => void | Promise<void>;
+  checkingUpdates: boolean;
+  manualCheck: ManualUpdateCheck | null;
+  onManualCheckDismissed: () => void;
   onConnect: (url: string) => void | Promise<void>;
   onRenameDevice: (id: string, name: string) => void | Promise<void>;
   onDeleteDevice: (id: string) => void | Promise<void>;
   onScanRequest: () => void;
+};
+
+const MANUAL_CHECK_TEXT: Record<ManualUpdateCheck['kind'], string> = {
+  available: '发现新版本',
+  current: '已是最新版本',
+  failed: '检查更新失败：请检查网络后重试',
 };
 
 function formatLastConnected(timestamp: number): string {
@@ -225,6 +236,10 @@ export default function DeviceListScreen({
   activeDeviceId,
   update,
   onUpdateDismissed,
+  onCheckUpdates,
+  checkingUpdates,
+  manualCheck,
+  onManualCheckDismissed,
   onConnect,
   onRenameDevice,
   onDeleteDevice,
@@ -284,21 +299,63 @@ export default function DeviceListScreen({
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.headRow}>
           <Text style={styles.eyebrow}>zcode ▸ paired hosts</Text>
-          <Pressable
-            testID="theme-toggle"
-            accessibilityRole="button"
-            accessibilityLabel={mode === 'light' ? '切换黑暗主题' : '切换明亮主题'}
-            onPress={() => setMode(mode === 'light' ? 'dark' : 'light')}
-            style={({ pressed }) => [styles.themeButton, pressed && styles.pressed]}
-            hitSlop={8}
-          >
-            <Text style={styles.themeIcon}>{mode === 'light' ? '☾' : '☀'}</Text>
-          </Pressable>
+          <View style={styles.headActions}>
+            <Pressable
+              testID="check-updates-button"
+              accessibilityRole="button"
+              accessibilityLabel="检查应用更新"
+              accessibilityState={{ busy: checkingUpdates }}
+              disabled={checkingUpdates}
+              onPress={() => void onCheckUpdates()}
+              style={({ pressed }) => [styles.themeButton, pressed && styles.pressed]}
+              hitSlop={8}
+            >
+              {checkingUpdates ? (
+                <ActivityIndicator size="small" color={theme.colors.accentMuted} />
+              ) : (
+                <Text style={styles.themeIcon}>↑</Text>
+              )}
+            </Pressable>
+            <Pressable
+              testID="theme-toggle"
+              accessibilityRole="button"
+              accessibilityLabel={mode === 'light' ? '切换黑暗主题' : '切换明亮主题'}
+              onPress={() => setMode(mode === 'light' ? 'dark' : 'light')}
+              style={({ pressed }) => [styles.themeButton, pressed && styles.pressed]}
+              hitSlop={8}
+            >
+              <Text style={styles.themeIcon}>{mode === 'light' ? '☾' : '☀'}</Text>
+            </Pressable>
+          </View>
         </View>
         <Text style={styles.title}>我的设备</Text>
         <Text style={styles.subtitle}>
           扫码或粘贴远控链接添加桌面端设备，点击设备即可继续远控会话。
         </Text>
+
+        {manualCheck ? (
+          <View testID="manual-check-banner" style={styles.manualCheck}>
+            <Text
+              style={[
+                styles.manualCheckText,
+                manualCheck.kind === 'failed' && styles.manualCheckError,
+              ]}
+            >
+              {MANUAL_CHECK_TEXT[manualCheck.kind]}
+              {manualCheck.kind === 'available' ? ` v${manualCheck.version}` : ''}
+            </Text>
+            <Pressable
+              testID="manual-check-dismiss"
+              accessibilityRole="button"
+              accessibilityLabel="关闭检查结果"
+              onPress={onManualCheckDismissed}
+              style={({ pressed }) => [styles.updateDismiss, pressed && styles.pressed]}
+              hitSlop={8}
+            >
+              <Text style={styles.updateDismissText}>✕</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {update?.available ? (
           <UpdateBanner
@@ -577,6 +634,7 @@ const createStyles = ({ colors, type }: Theme) =>
   safeArea: { backgroundColor: colors.void, flex: 1 },
   container: { padding: 24, paddingBottom: 48, gap: 14 },
   headRow: { alignItems: 'center', flexDirection: 'row', gap: 10, justifyContent: 'space-between' },
+  headActions: { alignItems: 'center', flexDirection: 'row', gap: 8 },
   eyebrow: { ...type.monoEyebrow, color: colors.ultramarine },
   themeButton: {
     alignItems: 'center',
@@ -640,6 +698,20 @@ const createStyles = ({ colors, type }: Theme) =>
     width: 30,
   },
   updateDismissText: { color: colors.faint, fontSize: 15 },
+  manualCheck: {
+    alignItems: 'center',
+    backgroundColor: colors.panel,
+    borderColor: colors.hairline,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  manualCheckText: { color: colors.dim, flex: 1, fontSize: 13.5 },
+  manualCheckError: { color: colors.danger },
   emptyCard: {
     backgroundColor: colors.panel,
     borderColor: colors.hairline,

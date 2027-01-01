@@ -57,6 +57,10 @@ async function renderScreen(devices: RemoteDevice[] = [makeDevice()]) {
       onRenameDevice={jest.fn()}
       onDeleteDevice={jest.fn()}
       onScanRequest={jest.fn()}
+      onCheckUpdates={jest.fn()}
+      checkingUpdates={false}
+      manualCheck={null}
+      onManualCheckDismissed={jest.fn()}
     />,
   );
 }
@@ -84,6 +88,10 @@ describe('DeviceListScreen', () => {
           onRenameDevice={jest.fn()}
           onDeleteDevice={jest.fn()}
           onScanRequest={jest.fn()}
+          onCheckUpdates={jest.fn()}
+          checkingUpdates={false}
+          manualCheck={null}
+          onManualCheckDismissed={jest.fn()}
         />
       </ThemeProvider>,
     );
@@ -117,6 +125,10 @@ describe('DeviceListScreen', () => {
         onRenameDevice={jest.fn()}
         onDeleteDevice={jest.fn()}
         onScanRequest={jest.fn()}
+        onCheckUpdates={jest.fn()}
+        checkingUpdates={false}
+        manualCheck={null}
+        onManualCheckDismissed={jest.fn()}
       />,
     );
 
@@ -144,6 +156,10 @@ describe('DeviceListScreen', () => {
         onRenameDevice={onRenameDevice}
         onDeleteDevice={jest.fn()}
         onScanRequest={jest.fn()}
+        onCheckUpdates={jest.fn()}
+        checkingUpdates={false}
+        manualCheck={null}
+        onManualCheckDismissed={jest.fn()}
       />,
     );
 
@@ -180,6 +196,10 @@ describe('DeviceListScreen', () => {
         onRenameDevice={jest.fn()}
         onDeleteDevice={onDeleteDevice}
         onScanRequest={jest.fn()}
+        onCheckUpdates={jest.fn()}
+        checkingUpdates={false}
+        manualCheck={null}
+        onManualCheckDismissed={jest.fn()}
       />,
     );
 
@@ -213,6 +233,10 @@ describe('DeviceListScreen', () => {
         onRenameDevice={jest.fn()}
         onDeleteDevice={onDeleteDevice}
         onScanRequest={jest.fn()}
+        onCheckUpdates={jest.fn()}
+        checkingUpdates={false}
+        manualCheck={null}
+        onManualCheckDismissed={jest.fn()}
       />,
     );
 
@@ -245,6 +269,10 @@ describe('DeviceListScreen', () => {
         onRenameDevice={jest.fn()}
         onDeleteDevice={jest.fn()}
         onScanRequest={jest.fn()}
+        onCheckUpdates={jest.fn()}
+        checkingUpdates={false}
+        manualCheck={null}
+        onManualCheckDismissed={jest.fn()}
       />,
     );
 
@@ -275,6 +303,10 @@ describe('DeviceListScreen', () => {
         onRenameDevice={jest.fn()}
         onDeleteDevice={jest.fn()}
         onScanRequest={jest.fn()}
+        onCheckUpdates={jest.fn()}
+        checkingUpdates={false}
+        manualCheck={null}
+        onManualCheckDismissed={jest.fn()}
       />,
     );
 
@@ -305,6 +337,10 @@ describe('DeviceListScreen', () => {
         onRenameDevice={jest.fn()}
         onDeleteDevice={jest.fn()}
         onScanRequest={jest.fn()}
+        onCheckUpdates={jest.fn()}
+        checkingUpdates={false}
+        manualCheck={null}
+        onManualCheckDismissed={jest.fn()}
       />,
     );
 
@@ -342,6 +378,10 @@ describe('DeviceListScreen', () => {
         onRenameDevice={jest.fn()}
         onDeleteDevice={jest.fn()}
         onScanRequest={jest.fn()}
+        onCheckUpdates={jest.fn()}
+        checkingUpdates={false}
+        manualCheck={null}
+        onManualCheckDismissed={jest.fn()}
       />,
     );
 
@@ -374,6 +414,10 @@ describe('DeviceListScreen', () => {
         onRenameDevice={jest.fn()}
         onDeleteDevice={jest.fn()}
         onScanRequest={jest.fn()}
+        onCheckUpdates={jest.fn()}
+        checkingUpdates={false}
+        manualCheck={null}
+        onManualCheckDismissed={jest.fn()}
       />,
     );
 
@@ -402,6 +446,10 @@ describe('DeviceListScreen', () => {
         onRenameDevice={jest.fn()}
         onDeleteDevice={jest.fn()}
         onScanRequest={onScanRequest}
+        onCheckUpdates={jest.fn()}
+        checkingUpdates={false}
+        manualCheck={null}
+        onManualCheckDismissed={jest.fn()}
       />,
     );
 
@@ -436,6 +484,10 @@ describe('DeviceListScreen Android in-app update', () => {
         onRenameDevice={jest.fn()}
         onDeleteDevice={jest.fn()}
         onScanRequest={jest.fn()}
+        onCheckUpdates={jest.fn()}
+        checkingUpdates={false}
+        manualCheck={null}
+        onManualCheckDismissed={jest.fn()}
       />,
     );
   }
@@ -543,5 +595,101 @@ describe('DeviceListScreen Android in-app update', () => {
       fireEvent.press(screen.getByTestId('update-install-button'));
     });
     expect(screen.getByTestId('update-error').props.children).toContain('安装未知应用');
+  });
+});
+
+describe('DeviceListScreen manual update check', () => {
+  const baseProps = {
+    devices: [] as RemoteDevice[],
+    activeDeviceId: null,
+    update: null,
+    onUpdateDismissed: jest.fn(),
+    onCheckUpdates: jest.fn(),
+    checkingUpdates: false,
+    manualCheck: null,
+    onManualCheckDismissed: jest.fn(),
+    onConnect: jest.fn(),
+    onRenameDevice: jest.fn(),
+    onDeleteDevice: jest.fn(),
+    onScanRequest: jest.fn(),
+  };
+
+  // 与文件其余用例一致：统一由外层 afterEach(cleanup) 清理，避免重复注册导致 screen 错乱。
+
+  it('renders a check-updates button that triggers the manual check', async () => {
+    const onCheckUpdates = jest.fn();
+    await render(<DeviceListScreen {...baseProps} onCheckUpdates={onCheckUpdates} />);
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('check-updates-button'));
+    });
+
+    expect(onCheckUpdates).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables the button and shows a spinner while a check is in flight', async () => {
+    const onCheckUpdates = jest.fn();
+    await render(
+      <DeviceListScreen {...baseProps} onCheckUpdates={onCheckUpdates} checkingUpdates />,
+    );
+
+    const button = screen.getByTestId('check-updates-button');
+    expect(button.props.accessibilityState.busy).toBe(true);
+
+    await act(async () => {
+      fireEvent.press(button);
+    });
+
+    // 禁用态下不重复触发（App 层也有 checking 守卫，这里是双保险）
+    expect(onCheckUpdates).not.toHaveBeenCalled();
+  });
+
+  it('renders no result banner before a manual check', async () => {
+    await render(<DeviceListScreen {...baseProps} />);
+
+    expect(screen.queryByTestId('manual-check-banner')).toBeNull();
+  });
+
+  it('reports that a new version is available', async () => {
+    await render(
+      <DeviceListScreen {...baseProps} manualCheck={{ kind: 'available', version: '1.1.0' }} />,
+    );
+
+    // 该 Text 的 children 是两段（「发现新版本」+「 v1.1.0」），RNTL 精确匹配不到片段，
+    // 取节点拼接后的完整文本断言。
+    const text = screen.getByTestId('manual-check-banner').props.children[0];
+    expect(text.props.children.join('')).toBe('发现新版本 v1.1.0');
+  });
+
+  it('reports that the app is already up to date', async () => {
+    await render(<DeviceListScreen {...baseProps} manualCheck={{ kind: 'current' }} />);
+
+    expect(screen.getByText('已是最新版本')).toBeTruthy();
+  });
+
+  it('reports a failed check with an error style', async () => {
+    await render(<DeviceListScreen {...baseProps} manualCheck={{ kind: 'failed' }} />);
+
+    const text = screen.getByText('检查更新失败：请检查网络后重试');
+    expect(text.props.style).toEqual(
+      expect.arrayContaining([expect.objectContaining({ color: expect.any(String) })]),
+    );
+  });
+
+  it('dismisses the result banner', async () => {
+    const onManualCheckDismissed = jest.fn();
+    await render(
+      <DeviceListScreen
+        {...baseProps}
+        manualCheck={{ kind: 'current' }}
+        onManualCheckDismissed={onManualCheckDismissed}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('manual-check-dismiss'));
+    });
+
+    expect(onManualCheckDismissed).toHaveBeenCalledTimes(1);
   });
 });

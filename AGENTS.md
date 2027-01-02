@@ -35,6 +35,7 @@ npm run android:release  # Android release APK
 - 远控 URL 含会话凭据：只存 SecureStore（`STORAGE_KEY = 'zcode.remote.url.v1'`），UI 展示必须经 `redactRemoteUrl` 脱敏；**禁止**把真实会话链接硬编码进源码、测试、日志或文档（历史上有过移除真实指纹的修复，勿回退）。http 链接凭据明文过网络是用户自担的选择，应用内不做加密标识区分。系统级明文放行已开启（移除会导致任意 http 链接无法加载）：Android 由 `app.config.ts` 的 `withCleartextTraffic` config plugin 写 manifest `android:usesCleartextTraffic="true"`（SDK 57 已无该配置字段），iOS 由 infoPlist `NSAppTransportSecurity.NSAllowsArbitraryLoads`。
 - 构建过程不读取、不注入、不打包 `EXPO_PUBLIC_ZCODE_REMOTE_URL`。
 - 导航分流规则在 `src/lib/navigation.ts`：主 URL origin（`homeOrigin` 参数，默认 `zcode.z.ai`）与 `about:/data:/blob:` 留在 WebView；`AUTH_ROOTS`（chat.z.ai / bigmodel.cn）进应用内登录 overlay；其余 `http(s)/mailto/tel/sms` 交系统浏览器；其余 blocked。改 WebView 行为时同步维护该纯函数及其测试，并保持 JS 侧与原生补丁（patch-webview-popups.mjs 的 `isSameOrigin`）判定一致。
+- WebView 安全区（2026-01 定案；勿回退成按页面补 CSS 选择器）：Android System WebView 把派发到它的**窗口级** insets 原样当成网页的 `env(safe-area-inset-*)`（`displayCutout | systemBars` 逐边取大，不按 WebView 自身位置扣减）。应用是 edge-to-edge 布局，窗口铺满整屏，状态栏/挖孔区由 `SafeAreaView` 留白，WebView 永远在状态栏与应用顶栏**之下**；它却被告知顶部有挖孔/状态栏高度的安全区，页面按 PWA 惯例写的 `padding-top: env(safe-area-inset-top)` 就在顶栏下方多出一条空白（小米 44px、模拟器挖孔 49px；桌面浏览器与系统 Chrome 非全屏报 0，所以「浏览器里正常」）。修复在原生层：`scripts/patch-webview-popups.mjs` 给 `RNCWebView` 注入 `dispatchApplyWindowInsets`，把到达 WebView 的 `systemBars`/`displayCutout` **顶部**归零；左右、底部手势条、输入法 insets 原样保留（页面仍可靠 `env(safe-area-inset-bottom)` 给手势条让位）。前提是 WebView 不与顶部系统区重叠，改 `RemoteShell` 布局必须保持。模拟器 AVD 自带挖孔（128px），用带 `padding-top: env(safe-area-inset-top)` 的测试页即可复现与验证，不需要真机。
 - 深链 scheme 为 `zcode-mobile://connect?url=<encoded>`，解析必须走 `parseConnectDeepLink`（含目标 URL 再校验）。
 
 ## 编码约定
@@ -44,7 +45,7 @@ npm run android:release  # Android release APK
 - 终端等宽字体（iOS Menlo / 其他 monospace）用于状态读出、眉题与链接预览等"仪器读数"文案；用户引导文案保持中文无衬线。
 - 交互元素提供 `testID` 与 `accessibilityLabel`（现有测试依赖）。
 - Android 返回键优先 `webView.goBack()`；无可回退历史（含站内返回到远控首页）时回到设备列表（`onExit`），不退出应用（`RemoteShell` 中 BackHandler）。
-- WebView 注入脚本（`injectedJavaScriptBeforeContentLoaded`）按序拼接两段：`BROWSER_SHIM`（OAuth 登录垫片，勿回退）、`READER_TOP_FIX`（压缩远控文件阅读页 `header.preview-head` 自带的 ~54px 顶部预留——应用壳已有顶栏，页面这份为浏览器设计的预留会形成大段空白；选择器级覆盖，页面改版失效即无副作用）。其他页面若出现同类「页面自带顶部预留」，用隐藏诊断工具取证：**长按顶栏设备名**开关 `DOM_PROBE`（即时注入当前页面 + 随页面加载保持，横幅展示采样数据，再长按关闭），拿到元素结构后在 `READER_TOP_FIX` 里补选择器。
+- WebView 注入脚本（`injectedJavaScriptBeforeContentLoaded`）按序拼接两段：`BROWSER_SHIM`（OAuth 登录垫片，勿回退）、`READER_TOP_FIX`（远控文件阅读页 `header.preview-head` 的选择器级覆盖，用户真机确认过「页面正常」，先保留；该页顶部空白的大头与上文 safe-area 成因吻合，待真机确认原生修复对它同样生效后即可移除）。页面顶部空白的排查顺序：先想 safe-area（原生补丁是否生效——在页面里读 `env(safe-area-inset-top)` 是否为 0），不要按页面逐个补 CSS 选择器。需要取证时用隐藏诊断工具：**长按顶栏设备名**开关 `DOM_PROBE`（即时注入当前页面 + 随页面加载保持，在网页视口第 0 像素画红线标尺，横幅展示采样数据，再长按关闭）——页面内容贴着红线说明空白在网页内部（找页面自身的 padding/安全区规则），红线本身被顶栏挡住或下移才是原生布局问题。
 
 ## 本机环境注意
 

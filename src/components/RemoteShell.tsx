@@ -84,20 +84,15 @@ const BROWSER_SHIM = `
 // 在页面上方形成一大段空白（小米设备 DOM 探针实测：header 内部 strong 标题前
 // 空置 0~54px）。选择器级 CSS 覆盖压缩它；页面改版后选择器失效则自动无副作用。
 //
-// 注意两类带的处理方式不同，不能共用规则：
-//   阅读页 header.preview-head —— 标题「题材.md」本身要保留，只清内部预留。
-//     不能用 height:0/overflow:hidden，否则标题一起被藏掉（用户已验证当前规则有效）。
-//   工作台首页 header.home-top —— 50px 的独立顶栏（pos=static，文档流内），
-//     浏览器里显示账号等控件，在壳里只剩同色空壳。必须整条 display:none：
-//     height:auto 会被带内控件（账号按钮 42px）重新撑开。
-// 工作台概览页（.project-identity 从 top=46 起）的成因尚无直接证据，未在此处理，
-// 需用长按设备名的探针取证后再加规则。
+// 只保留这一条已验证的规则。曾试过把工作台首页的 header.home-top 整条隐藏
+// （v1.0.27），但那条顶栏里装着账号按钮，并无证据说明它多余——已撤回。
+// 「空白」的成因尚未定论：探针坐标相对 WebView 视口，看不到 WebView 自身是否被
+// 原生层下推。长按设备名开启探针会在网页第 0 像素画红线，用于区分这两种情况。
 const READER_TOP_FIX = `
 (function() {
   var style = document.createElement('style');
   style.textContent =
     'header.preview-head{height:auto!important;min-height:0!important;padding-top:0!important;justify-content:flex-start!important}' +
-    'header.home-top,.home-top{display:none!important}' +
     'header.preview-head>:empty{display:none!important}' +
     'header.preview-head>.invisible{display:none!important}' +
     'header.preview-head>:first-child{margin-top:0!important}';
@@ -112,6 +107,21 @@ const READER_TOP_FIX = `
 const DOM_PROBE = `
 (function() {
   if (window.__domProbeTimer) return;
+  // 标尺：钉在网页视口第 0 像素的红色实线。它标出「网页内容从哪里开始」——
+  // 红线紧贴原生顶栏下沿 ⇒ 空白在网页内部（CSS 可修）；
+  // 红线与顶栏之间有空隙 ⇒ WebView 自身被原生层下推（CSS 永远修不掉）。
+  // 不依赖 React 渲染，网页重渲染也不会把它冲掉。
+  var ruler = document.createElement('div');
+  ruler.id = '__zcode_probe_ruler__';
+  ruler.setAttribute('style', 'position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:4px!important;' +
+    'background:#ff0000!important;z-index:2147483647!important;pointer-events:none!important;margin:0!important;padding:0!important;' +
+    'border:0!important;transform:none!important;display:block!important;visibility:visible!important;opacity:1!important');
+  function mountRuler() {
+    var host = document.body || document.documentElement;
+    if (host && ruler.parentNode !== host) host.appendChild(ruler);
+  }
+  mountRuler();
+  document.addEventListener('DOMContentLoaded', mountRuler);
   var last = '';
   function cls(el) {
     var c = typeof el.className === 'string' ? el.className.split(/\\s+/).slice(0, 5).join('.') : '';
@@ -122,8 +132,10 @@ const DOM_PROBE = `
       if (window.__domProbeDisabled) {
         clearInterval(window.__domProbeTimer);
         window.__domProbeTimer = null;
+        if (ruler.parentNode) ruler.parentNode.removeChild(ruler);
         return;
       }
+      mountRuler();
       if (!window.ReactNativeWebView) return;
       var w = window.innerWidth;
       var lines = ['viewport ' + w + 'x' + window.innerHeight + ' dpr=' + window.devicePixelRatio];

@@ -277,13 +277,11 @@ describe('RemoteShell', () => {
 
     const props = webViewMock.mock.calls[0][0];
     expect(props.injectedJavaScriptBeforeContentLoaded).toContain('oauth_pending_logins');
-    // 阅读页顶部预留压缩：选择器级覆盖 header.preview-head。
+    // 阅读页顶部预留压缩：选择器级覆盖 header.preview-head（唯一已验证有效的规则）。
     expect(props.injectedJavaScriptBeforeContentLoaded).toContain('header.preview-head');
     expect(props.injectedJavaScriptBeforeContentLoaded).toContain('padding-top:0!important');
-    // 工作台首页的独立页面顶栏整条收掉（header 与类名两种写法合并为一个选择器组）。
-    expect(props.injectedJavaScriptBeforeContentLoaded).toContain(
-      'header.home-top,.home-top{display:none!important}',
-    );
+    // 不得隐藏工作台首页的页面顶栏：它装着账号按钮，v1.0.27 的隐藏已撤回。
+    expect(props.injectedJavaScriptBeforeContentLoaded).not.toContain('home-top');
     // 诊断探针默认关闭，长按设备名后才注入。
     expect(props.injectedJavaScriptBeforeContentLoaded).not.toContain('DOMPROBE');
   });
@@ -301,6 +299,9 @@ describe('RemoteShell', () => {
 
     // 开启：向当前页面即时注入探针，且随后页面加载保持。
     expect(mockInjectJavaScript).toHaveBeenCalledWith(expect.stringContaining("postMessage('DOMPROBE::'"));
+    // 探针带标尺：在网页视口第 0 像素画红线，用于区分空白在网页内还是 WebView 外。
+    expect(mockInjectJavaScript).toHaveBeenCalledWith(expect.stringContaining('__zcode_probe_ruler__'));
+    expect(mockInjectJavaScript).toHaveBeenCalledWith(expect.stringContaining('top:0!important'));
     const lastCall = webViewMock.mock.calls.at(-1)[0];
     expect(lastCall.injectedJavaScriptBeforeContentLoaded).toContain("postMessage('DOMPROBE::'");
 
